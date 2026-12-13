@@ -10,7 +10,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "1.2.0"
+    MARKETING_VERSION: "1.2.1"
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGNING_ALLOWED: NO
@@ -19,7 +19,7 @@ settings:
 
 packages:
   FluxCore:
-    path: Packages
+    path: Packages/FluxCore
 
 targets:
   FluxTV-iOS:

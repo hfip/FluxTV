@@ -315,6 +315,7 @@ private struct SettingsPane: View {
     @ObservedObject var library: LibraryViewModel
     @State private var newPIN = ""
     @State private var pinIsSet = ParentalLock.isPINSet
+    @AppStorage("episodeCardLayout") private var episodeCardLayout = "vertical"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -366,6 +367,23 @@ private struct SettingsPane: View {
                         }
                     }
                     .padding(.vertical, 12)
+                }
+            }
+            Text("episode_layout").font(.title2.weight(.semibold)).padding(.top, 24)
+            HStack(spacing: 32) {
+                Button {
+                    episodeCardLayout = "vertical"
+                } label: {
+                    Label("episode_layout_vertical",
+                          systemImage: episodeCardLayout == "vertical"
+                            ? "checkmark.circle.fill" : "rectangle.portrait")
+                }
+                Button {
+                    episodeCardLayout = "horizontal"
+                } label: {
+                    Label("episode_layout_horizontal",
+                          systemImage: episodeCardLayout == "horizontal"
+                            ? "checkmark.circle.fill" : "rectangle")
                 }
             }
             Spacer()

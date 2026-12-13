@@ -174,13 +174,10 @@ private struct PlayerContentView: View {
                 glassButton("xmark") { onClose() }
                     .accessibilityLabel(Text("close"))
                 Spacer()
-                if viewModel.channel.supportsServerCatchup {
-                    Label("archive_badge", systemImage: "clock.arrow.circlepath")
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(.cyan)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(.ultraThinMaterial, in: Capsule())
+                if viewModel.mode != .vod {
+                    liveButton
+                    timeshiftMenu
+                    archiveMenu
                 }
                 tracksMenu
                 rateMenu
@@ -216,8 +213,8 @@ private struct PlayerContentView: View {
 
             Spacer()
 
-            // الأسفل: العنوان وشريط تقدم كبسولة ووظائف البث
-            VStack(alignment: .leading, spacing: 12) {
+            // الأسفل: العنوان وشريط تقديم واضح عريض
+            VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(viewModel.channel.name)
                         .font(.title2.weight(.bold))
@@ -233,9 +230,7 @@ private struct PlayerContentView: View {
                 }
 
                 if viewModel.duration > 0, viewModel.mode != .live {
-                    HStack(spacing: 14) {
-                        Text(Self.timeText(scrubValue ?? viewModel.currentTime))
-                            .font(.callout.monospacedDigit()).foregroundStyle(.white)
+                    VStack(spacing: 4) {
                         #if os(iOS)
                         Slider(
                             value: Binding(
@@ -251,52 +246,55 @@ private struct PlayerContentView: View {
                             }
                         )
                         .tint(.orange)
+                        .controlSize(.large)
                         #else
                         ProgressView(value: min(1, max(0, viewModel.currentTime / max(1, viewModel.duration))))
                             .tint(.orange)
+                            .scaleEffect(y: 2.2)
                         #endif
-                        Text("-\(Self.timeText(max(0, viewModel.duration - (scrubValue ?? viewModel.currentTime))))")
-                            .font(.callout.monospacedDigit()).foregroundStyle(.white)
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
-                    .background(.ultraThinMaterial, in: Capsule())
-                }
-
-                HStack(spacing: 22) {
-                    Button {
-                        viewModel.goLive()
-                    } label: {
-                        if viewModel.mode == .timeshiftLocal, !viewModel.isAtLiveEdge {
-                            Text("-\(Self.timeText(viewModel.liveDelay))")
-                                .font(.callout.monospacedDigit().weight(.bold))
-                        } else {
-                            Label("live", systemImage: "dot.radiowaves.left.and.right")
-                                .font(.callout.weight(.bold))
+                        HStack {
+                            Text(Self.timeText(scrubValue ?? viewModel.currentTime))
+                            Spacer()
+                            Text("-\(Self.timeText(max(0, viewModel.duration - (scrubValue ?? viewModel.currentTime))))")
                         }
+                        .font(.callout.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.white)
+                        .environment(\.layoutDirection, .leftToRight)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(viewModel.isAtLiveEdge && viewModel.mode != .archive
-                                     ? .red : .white)
-
-                    glassButton("backward.end.fill", size: 44) { viewModel.zapPrevious() }
-                    glassButton("gobackward.30", size: 44) { viewModel.seek(by: -30) }
-                    glassButton("goforward.30", size: 44) { viewModel.seek(by: 30) }
-                    glassButton("forward.end.fill", size: 44) { viewModel.zapNext() }
-                    timeshiftMenu
-                    archiveMenu
-                    Spacer()
                 }
-                .environment(\.layoutDirection, .leftToRight)
             }
             .padding(.horizontal, 22)
-            .padding(.bottom, 22)
+            .padding(.bottom, 26)
             .background(
                 LinearGradient(colors: [.clear, .black.opacity(0.55)],
                                startPoint: .top, endPoint: .bottom)
                     .ignoresSafeArea(edges: .bottom)
             )
         }
+    }
+
+    /// زر العودة للبث الحي / مؤشر التأخير في الشريط العلوي.
+    private var liveButton: some View {
+        Button {
+            viewModel.goLive()
+        } label: {
+            Group {
+                if viewModel.mode == .timeshiftLocal, !viewModel.isAtLiveEdge {
+                    Text("-\(Self.timeText(viewModel.liveDelay))")
+                        .font(.callout.monospacedDigit().weight(.bold))
+                } else {
+                    Label("live", systemImage: "dot.radiowaves.left.and.right")
+                        .font(.callout.weight(.bold))
+                }
+            }
+            .foregroundStyle(viewModel.isAtLiveEdge && viewModel.mode != .archive
+                             ? .red : .white)
+            .padding(.horizontal, 16)
+            .frame(height: 46)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay { Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1) }
+        }
+        .buttonStyle(.plain)
     }
 
     private var timeshiftMenu: some View {
@@ -319,7 +317,7 @@ private struct PlayerContentView: View {
             Image(systemName: "clock.arrow.circlepath")
                 .font(.system(size: 19, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
+                .frame(width: 46, height: 46)
                 .background(.ultraThinMaterial, in: Circle())
         }
     }
@@ -346,7 +344,7 @@ private struct PlayerContentView: View {
                 Image(systemName: "archivebox.fill")
                     .font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 46, height: 46)
                     .background(.ultraThinMaterial, in: Circle())
             }
         }

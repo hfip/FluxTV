@@ -3,6 +3,8 @@ import Foundation
 /// فيلم جاهز للعرض والتشغيل من أي مصدر Xtream.
 public struct MovieItem: Identifiable, Hashable, Sendable {
     public var id: String
+    public var sourceID: UUID
+    public var streamID: Int
     public var name: String
     public var posterURL: URL?
     public var categoryName: String?
@@ -28,10 +30,14 @@ public struct SeriesItem: Identifiable, Hashable, Sendable {
     public var seriesID: Int
     public var name: String
     public var posterURL: URL?
+    public var backdropURL: URL?
     public var categoryName: String?
     public var plot: String?
     public var rating: String?
     public var releaseYear: String?
+    public var genre: String?
+    public var cast: String?
+    public var director: String?
 
     public var ratingValue: Double { Double(rating ?? "") ?? 0 }
 }
@@ -43,6 +49,10 @@ public struct EpisodeItem: Identifiable, Hashable, Sendable {
     public var season: Int
     public var episodeNumber: Int
     public var streamURL: URL
+    /// صورة الحلقة المصغرة من الخادم، وإلا ملصق المسلسل.
+    public var posterURL: URL?
+    public var plot: String?
+    public var durationText: String?
 
     public var asChannel: Channel {
         Channel(id: id, name: title, groupTitle: "S\(season) E\(episodeNumber)",
@@ -67,6 +77,8 @@ public extension LibraryViewModel {
                 movies += streams.map { stream in
                     MovieItem(
                         id: "\(source.id.uuidString)/movie-\(stream.streamID)",
+                        sourceID: source.id,
+                        streamID: stream.streamID,
                         name: stream.name,
                         posterURL: stream.streamIcon.flatMap(URL.init(string:)),
                         categoryName: stream.categoryID.flatMap { names[$0] },
@@ -105,10 +117,14 @@ public extension LibraryViewModel {
                         seriesID: item.seriesID,
                         name: item.name,
                         posterURL: item.cover.flatMap(URL.init(string:)),
+                        backdropURL: item.backdropPath.flatMap(URL.init(string:)),
                         categoryName: item.categoryID.flatMap { names[$0] },
                         plot: item.plot,
                         rating: item.rating,
-                        releaseYear: item.releaseDate.map { String($0.prefix(4)) })
+                        releaseYear: item.releaseDate.map { String($0.prefix(4)) },
+                        genre: item.genre,
+                        cast: item.cast,
+                        director: item.director)
                 }
             } catch {
                 report(error)
@@ -118,13 +134,23 @@ public extension LibraryViewModel {
         return allSeries
     }
 
-    /// حلقات مسلسل مجمّعة بالمواسم.
-    func loadEpisodes(for series: SeriesItem) async -> [(season: Int, episodes: [EpisodeItem])] {
-        guard let credentials = KeychainStore.credentials(for: series.sourceID) else { return [] }
+    /// تفاصيل فيلم كاملة من get_vod_info، وnil عند الفشل لتعرض الواجهة بيانات القائمة.
+    func loadMovieDetails(for movie: MovieItem) async -> XtreamMediaInfo? {
+        guard let credentials = KeychainStore.credentials(for: movie.sourceID) else { return nil }
+        return try? await XtreamClient(credentials: credentials)
+            .vodInfo(streamID: movie.streamID).info
+    }
+
+    /// تفاصيل مسلسل وحلقاته من get_series_info في طلب واحد.
+    func loadSeriesDetail(for series: SeriesItem)
+        async -> (info: XtreamMediaInfo?, seasons: [(season: Int, episodes: [EpisodeItem])]) {
+        guard let credentials = KeychainStore.credentials(for: series.sourceID) else {
+            return (nil, [])
+        }
         let client = XtreamClient(credentials: credentials)
         do {
-            let info = try await client.seriesInfo(seriesID: series.seriesID)
-            return info.seasons.map { season, episodes in
+            let detail = try await client.seriesInfo(seriesID: series.seriesID)
+            let seasons = detail.seasons.map { season, episodes in
                 (season: season, episodes: episodes.map { episode in
                     EpisodeItem(
                         id: "\(series.id)/ep-\(episode.id)",
@@ -133,13 +159,24 @@ public extension LibraryViewModel {
                         episodeNumber: episode.episodeNumber ?? 0,
                         streamURL: client.seriesEpisodeURL(
                             episodeID: episode.id,
-                            containerExtension: episode.containerExtension ?? "mp4"))
+                            containerExtension: episode.containerExtension ?? "mp4"),
+                        posterURL: episode.info?.poster.flatMap(URL.init(string:))
+                            ?? episode.info?.backdrop.flatMap(URL.init(string:))
+                            ?? series.posterURL,
+                        plot: episode.info?.plot,
+                        durationText: episode.info?.durationText)
                 })
             }
+            return (detail.info, seasons)
         } catch {
             report(error)
-            return []
+            return (nil, [])
         }
+    }
+
+    /// حلقات مسلسل مجمّعة بالمواسم.
+    func loadEpisodes(for series: SeriesItem) async -> [(season: Int, episodes: [EpisodeItem])] {
+        await loadSeriesDetail(for: series).seasons
     }
 
     /// يعرض الخطأ للمستخدم متجاهلاً إلغاء المهام عند التنقل بين الشاشات.

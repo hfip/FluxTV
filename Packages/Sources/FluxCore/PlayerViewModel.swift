@@ -5,6 +5,8 @@ public enum PlayerMode: Equatable, Sendable {
     case live
     case timeshiftLocal
     case archive
+    /// فيلم أو حلقة: له مدة معروفة وشريط تقديم دائماً.
+    case vod
 }
 
 /// نموذج عرض المشغّل: يدير المحرك وTimeshift المحلي وأرشيف الخادم والتنقل بين القنوات.
@@ -54,8 +56,15 @@ public final class PlayerViewModel: ObservableObject {
 
     public var isAtLiveEdge: Bool { liveDelay < 8 }
 
+    /// هل المحتوى الحالي فيلم/حلقة وليس قناة مباشرة؟
+    public var isVOD: Bool {
+        let path = channel.streamURL.path.lowercased()
+        return path.contains("/movie/") || path.contains("/series/")
+            || channel.id.contains("/movie-") || channel.id.contains("/ep-")
+    }
+
     public func start() {
-        mode = .live
+        mode = isVOD ? .vod : .live
         engine.load(url: channel.streamURL)
         engine.play()
     }

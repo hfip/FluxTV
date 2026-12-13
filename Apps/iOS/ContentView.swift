@@ -33,35 +33,36 @@ struct ContentView: View {
     @AppStorage("appearance") private var appearance = "dark"
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Group {
-                switch tab {
-                case .movies:
-                    NavigationStack {
-                        MoviesView(library: library)
-                            .navigationBarTitleDisplayMode(.inline)
-                    }
-                case .series:
-                    NavigationStack {
-                        SeriesView(library: library)
-                            .navigationBarTitleDisplayMode(.inline)
-                    }
-                case .live:
-                    LiveHomeView(library: library, showingAddSource: $showingAddSource)
-                case .sports:
-                    NavigationStack {
-                        SportsView(library: library)
-                            .navigationTitle("tab_sports")
-                    }
-                case .profile:
-                    ProfileView(library: library, showingAddSource: $showingAddSource)
-                }
+        // شريط تبويبات أصلي من النظام بتصميم Apple الزجاجي.
+        TabView(selection: $tab) {
+            NavigationStack {
+                MoviesView(library: library)
+                    .navigationBarTitleDisplayMode(.inline)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .tabItem { Label(KlashTab.movies.titleKey, systemImage: KlashTab.movies.systemImage) }
+            .tag(KlashTab.movies)
 
-            floatingTabBar
-                .padding(.horizontal, 18)
-                .padding(.bottom, 10)
+            NavigationStack {
+                SeriesView(library: library)
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+            .tabItem { Label(KlashTab.series.titleKey, systemImage: KlashTab.series.systemImage) }
+            .tag(KlashTab.series)
+
+            LiveHomeView(library: library, showingAddSource: $showingAddSource)
+                .tabItem { Label(KlashTab.live.titleKey, systemImage: KlashTab.live.systemImage) }
+                .tag(KlashTab.live)
+
+            NavigationStack {
+                SportsView(library: library)
+                    .navigationTitle("tab_sports")
+            }
+            .tabItem { Label(KlashTab.sports.titleKey, systemImage: KlashTab.sports.systemImage) }
+            .tag(KlashTab.sports)
+
+            ProfileView(library: library, showingAddSource: $showingAddSource)
+                .tabItem { Label(KlashTab.profile.titleKey, systemImage: KlashTab.profile.systemImage) }
+                .tag(KlashTab.profile)
         }
         .tint(.orange)
         .preferredColorScheme(colorScheme)
@@ -81,40 +82,6 @@ struct ContentView: View {
         case "system": return nil
         default: return .dark
         }
-    }
-
-    /// شريط سفلي زجاجي عائم بخمسة تبويبات.
-    private var floatingTabBar: some View {
-        HStack(spacing: 4) {
-            ForEach(KlashTab.allCases) { item in
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { tab = item }
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: item.systemImage)
-                            .font(.system(size: 20, weight: .semibold))
-                        Text(item.titleKey)
-                            .font(.caption2.weight(.semibold))
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .foregroundStyle(tab == item ? Color.white : Color.primary.opacity(0.65))
-                    .background {
-                        if tab == item {
-                            Capsule().fill(Color.orange.gradient)
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay {
-            Capsule().stroke(Color.white.opacity(0.15), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.35), radius: 18, y: 6)
     }
 
     private var errorBinding: Binding<Bool> {
@@ -291,7 +258,7 @@ private struct LiveHomeView: View {
                     }
                 }
                 .padding(.top, 12)
-                .padding(.bottom, 110)
+                .padding(.bottom, 24)
             }
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: Text("search_channels"))
@@ -487,6 +454,7 @@ private struct ProfileView: View {
     @State private var moviesCount = 0
     @State private var seriesCount = 0
     @AppStorage("appearance") private var appearance = "dark"
+    @AppStorage("episodeCardLayout") private var episodeCardLayout = "vertical"
 
     var body: some View {
         NavigationStack {
@@ -587,6 +555,14 @@ private struct ProfileView: View {
                     }
                 }
 
+                Section("episode_layout") {
+                    Picker("episode_layout", selection: $episodeCardLayout) {
+                        Text("episode_layout_vertical").tag("vertical")
+                        Text("episode_layout_horizontal").tag("horizontal")
+                    }
+                    .pickerStyle(.segmented)
+                }
+
                 Section("storage") {
                     LabeledContent("cache_size",
                                    value: ByteCountFormatter.string(
@@ -631,7 +607,6 @@ private struct ProfileView: View {
                 }
             }
             .navigationTitle("tab_profile")
-            .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 84) }
             .task {
                 cacheBytes = library.cacheSizeBytes()
                 for source in library.state.sources where source.kind == .xtreamCodes {

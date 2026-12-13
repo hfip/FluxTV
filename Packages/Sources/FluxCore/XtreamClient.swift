@@ -109,6 +109,10 @@ public struct XtreamSeries: Identifiable, Codable, Hashable, Sendable {
     public var plot: String?
     public var rating: String?
     public var releaseDate: String?
+    public var genre: String?
+    public var cast: String?
+    public var director: String?
+    public var backdropPath: String?
 
     enum CodingKeys: String, CodingKey {
         case seriesID = "series_id"
@@ -118,6 +122,8 @@ public struct XtreamSeries: Identifiable, Codable, Hashable, Sendable {
         case plot
         case rating
         case releaseDate
+        case genre, cast, director
+        case backdropPath = "backdrop_path"
     }
 
     public init(from decoder: Decoder) throws {
@@ -129,19 +135,118 @@ public struct XtreamSeries: Identifiable, Codable, Hashable, Sendable {
         plot = try container.decodeIfPresent(String.self, forKey: .plot)
         rating = try? container.decodeFlexibleString(forKey: .rating)
         releaseDate = try container.decodeIfPresent(String.self, forKey: .releaseDate)
+        genre = try? container.decodeFlexibleString(forKey: .genre)
+        cast = try? container.decodeFlexibleString(forKey: .cast)
+        director = try? container.decodeFlexibleString(forKey: .director)
+        backdropPath = try? container.decodeFlexibleStringOrFirst(forKey: .backdropPath)
+    }
+}
+
+/// بيانات وصفية غنية لفيلم أو مسلسل من get_vod_info / get_series_info.
+/// أسماء الحقول تختلف بين الخوادم، فنقبل كل الصيغ الشائعة.
+public struct XtreamMediaInfo: Hashable, Sendable {
+    public var name: String?
+    public var poster: String?
+    public var backdrop: String?
+    public var plot: String?
+    public var rating: String?
+    public var releaseDate: String?
+    public var genre: String?
+    public var cast: String?
+    public var director: String?
+    public var duration: String?
+    public var durationSecs: Int?
+    public var country: String?
+    public var age: String?
+    public var trailer: String?
+
+    public init() {}
+
+    /// مدة مقروءة: نص الخادم إن وجد وإلا من الثواني.
+    public var durationText: String? {
+        if let duration, !duration.isEmpty, duration != "0" { return duration }
+        guard let durationSecs, durationSecs > 0 else { return nil }
+        let hours = durationSecs / 3600
+        let minutes = (durationSecs % 3600) / 60
+        return hours > 0 ? "\(hours)h \(minutes)m" : "\(minutes)m"
+    }
+
+    public var releaseYear: String? {
+        guard let releaseDate, releaseDate.count >= 4 else { return nil }
+        let year = String(releaseDate.prefix(4))
+        return year.allSatisfy(\.isNumber) ? year : nil
+    }
+}
+
+extension XtreamMediaInfo: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case name, title, plot, description, rating, genre, cast, actors, director
+        case duration, country, age
+        case movieImage = "movie_image"
+        case cover
+        case coverBig = "cover_big"
+        case backdropPath = "backdrop_path"
+        case releaseDate
+        case releaseDateLower = "releasedate"
+        case releaseDateSnake = "release_date"
+        case durationSecs = "duration_secs"
+        case episodeRunTime = "episode_run_time"
+        case youtubeTrailer = "youtube_trailer"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func str(_ keys: [CodingKeys]) -> String? {
+            for key in keys {
+                if let value = try? c.decodeFlexibleStringOrFirst(forKey: key),
+                   !value.isEmpty, value != "null" {
+                    return value
+                }
+            }
+            return nil
+        }
+        name = str([.name, .title])
+        poster = str([.movieImage, .coverBig, .cover])
+        backdrop = str([.backdropPath])
+        plot = str([.plot, .description])
+        rating = str([.rating])
+        releaseDate = str([.releaseDate, .releaseDateLower, .releaseDateSnake])
+        genre = str([.genre])
+        cast = str([.cast, .actors])
+        director = str([.director])
+        duration = str([.duration])
+        durationSecs = (try? c.decodeFlexibleInt(forKey: .durationSecs))
+            ?? (try? c.decodeFlexibleInt(forKey: .episodeRunTime)).map { $0 * 60 }
+        country = str([.country])
+        age = str([.age])
+        trailer = str([.youtubeTrailer])
+    }
+}
+
+/// رد get_vod_info: معلومات الفيلم وبيانات البث.
+public struct XtreamVODInfo: Decodable, Sendable {
+    public var info: XtreamMediaInfo?
+
+    enum CodingKeys: String, CodingKey { case info }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        info = try? container.decode(XtreamMediaInfo.self, forKey: .info)
     }
 }
 
 
-public struct XtreamEpisode: Identifiable, Codable, Hashable, Sendable {
+public struct XtreamEpisode: Identifiable, Decodable, Hashable, Sendable {
     public var id: String
     public var title: String
     public var containerExtension: String?
     public var season: Int?
     public var episodeNumber: Int?
+    /// بيانات الحلقة الوصفية (صورة مصغرة ووصف ومدة) إن أرسلها الخادم.
+    public var info: XtreamMediaInfo?
 
     enum CodingKeys: String, CodingKey {
-        case id, title
+        case id, title, info
         case containerExtension = "container_extension"
         case season
         case episodeNumber = "episode_num"
@@ -154,17 +259,21 @@ public struct XtreamEpisode: Identifiable, Codable, Hashable, Sendable {
         containerExtension = try container.decodeIfPresent(String.self, forKey: .containerExtension)
         season = try container.decodeFlexibleIntIfPresent(forKey: .season)
         episodeNumber = try container.decodeFlexibleIntIfPresent(forKey: .episodeNumber)
+        info = try? container.decode(XtreamMediaInfo.self, forKey: .info)
     }
 }
 
 public struct XtreamSeriesInfo: Decodable, Sendable {
+    /// البيانات الوصفية للمسلسل (ملصق وخلفية ووصف وتقييم وطاقم).
+    public var info: XtreamMediaInfo?
     /// الحلقات مجمّعة برقم الموسم كنص كما ترسلها الخوادم.
     public var episodes: [String: [XtreamEpisode]]
 
-    enum CodingKeys: String, CodingKey { case episodes }
+    enum CodingKeys: String, CodingKey { case info, episodes }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        info = try? container.decode(XtreamMediaInfo.self, forKey: .info)
         episodes = (try? container.decode([String: [XtreamEpisode]].self, forKey: .episodes)) ?? [:]
     }
 
@@ -319,6 +428,12 @@ public struct XtreamClient: Sendable {
         return try await fetch([XtreamSeries].self, action: "get_series", extraQuery: extra)
     }
 
+    /// تفاصيل فيلم كاملة (ملصق وخلفية ووصف وتقييم وطاقم ومدة).
+    public func vodInfo(streamID: Int) async throws -> XtreamVODInfo {
+        try await fetch(XtreamVODInfo.self, action: "get_vod_info",
+                        extraQuery: [URLQueryItem(name: "vod_id", value: String(streamID))])
+    }
+
     public func seriesInfo(seriesID: Int) async throws -> XtreamSeriesInfo {
         try await fetch(XtreamSeriesInfo.self, action: "get_series_info",
                         extraQuery: [URLQueryItem(name: "series_id", value: String(seriesID))])
@@ -400,6 +515,14 @@ extension KeyedDecodingContainer {
             Int.self,
             DecodingError.Context(codingPath: codingPath + [key], debugDescription: "Expected int or numeric string")
         )
+    }
+
+    /// نص أو رقم أو مصفوفة نصوص (backdrop_path يأتي بالصيغتين) -> أول قيمة.
+    func decodeFlexibleStringOrFirst(forKey key: Key) throws -> String {
+        if let value = try? decode([String].self, forKey: key), let first = value.first {
+            return first
+        }
+        return try decodeFlexibleString(forKey: key)
     }
 
     func decodeFlexibleIntIfPresent(forKey key: Key) throws -> Int? {
