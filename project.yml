@@ -22,7 +22,7 @@ packages:
     path: Packages
   AetherEngine:
     url: https://github.com/superuser404notfound/AetherEngine
-    exactVersion: 7.82.0
+    exactVersion: 6.89.1
 
 targets:
   FluxTV-iOS:

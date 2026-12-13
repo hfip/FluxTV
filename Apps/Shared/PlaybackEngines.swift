@@ -69,6 +69,9 @@ enum ExternalPlayer {
 }
 
 /// محرك AetherEngine الاختياري: يطابق بروتوكول PlaybackEngine الموحد.
+/// الإصدار مثبّت على 6.89.1 لأن خط 7.x يتطلب Xcode 27 غير المتاح على
+/// مشغّل GitHub Actions الحالي (أقصاه 26.4.1) فيفشل تجميع الحزمة نفسها؛
+/// 6.89.1 هو آخر خط متوافق مع أدوات أقدم بحسب وثائق المشروع.
 /// الوثائق: إنشاء المحرك، ربط سطح AetherPlayerView، load يبدأ التشغيل
 /// تلقائياً، والحالة والوقت والمسارات خصائص منشورة عبر Combine،
 /// ونصوص الترجمة تصل في subtitleCues ليرسمها التطبيق بنفسه.
@@ -93,8 +96,6 @@ final class AetherPlaybackEngine: PlaybackEngine {
 
     init() {
         engine = try? AetherEngine()
-        // لا يوجد AVPlayerViewController هنا، فالمحرك يفعّل جلسة الصوت بنفسه
-        engine?.nativeAudioSessionActivationEnabled = true
         observe()
     }
 
@@ -144,7 +145,7 @@ final class AetherPlaybackEngine: PlaybackEngine {
             case 8: layout = "7.1"
             default: layout = track.channels > 0 ? "\(track.channels)CH" : nil
             }
-            let codec = track.profile ?? track.codec.uppercased()
+            let codec = track.codec.uppercased()
             let audio = [layout, codec.isEmpty ? nil : codec]
                 .compactMap { $0 }.joined(separator: " ")
             if !audio.isEmpty { badges.append(audio) }
@@ -184,6 +185,8 @@ final class AetherPlaybackEngine: PlaybackEngine {
             return
         }
         state = .loading
+        // تفعيل جلسة الصوت؛ المحرك يعلن الفئة ولا يفعّلها بنفسه
+        try? AVAudioSession.sharedInstance().setActive(true)
         subtitleText = nil
         lastReportedTime = -1
         loadTask?.cancel()
@@ -290,7 +293,7 @@ final class AetherPlaybackEngine: PlaybackEngine {
             .sink { [weak self] cues in
                 Task { @MainActor in
                     guard let self else { return }
-                    let text = cues.compactMap { $0.text ?? $0.recognizedText?.text }
+                    let text = cues.compactMap { $0.text }
                         .joined(separator: "\n")
                     self.subtitleText = text.isEmpty ? nil : text
                     self.onInfoChange?()
