@@ -57,7 +57,9 @@ struct MoviesView: View {
 
     var body: some View {
         Group {
-            if loaded && movies.isEmpty {
+            if !loaded {
+                ProgressView().controlSize(.large)
+            } else if movies.isEmpty {
                 ContentUnavailableView("no_movies", systemImage: "film")
             } else {
                 ScrollView {
@@ -105,7 +107,9 @@ struct SeriesView: View {
 
     var body: some View {
         Group {
-            if loaded && series.isEmpty {
+            if !loaded {
+                ProgressView().controlSize(.large)
+            } else if series.isEmpty {
                 ContentUnavailableView("no_series", systemImage: "rectangle.stack")
             } else {
                 List(series) { item in

@@ -28,7 +28,7 @@ struct ContentView: View {
         .sheet(isPresented: $showingAddSource) {
             AddSourceView(library: library)
         }
-        .alert("FluxTV", isPresented: errorBinding) {
+        .alert("Klash", isPresented: errorBinding) {
             Button("OK", role: .cancel) { library.errorMessage = nil }
         } message: {
             Text(library.errorMessage ?? "")

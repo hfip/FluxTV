@@ -9,6 +9,8 @@ public final class LibraryViewModel: ObservableObject {
     @Published public var errorMessage: String?
 
     let store: LibraryStore
+    var moviesCache: [MovieItem]?
+    var seriesCache: [SeriesItem]?
 
     public init(store: LibraryStore = LibraryStore()) {
         self.store = store
@@ -53,6 +55,7 @@ public final class LibraryViewModel: ObservableObject {
         state.favoriteChannelIDs.subtract(removedIDs)
         state.recentChannelIDs.removeAll { removedIDs.contains($0) }
         KeychainStore.deleteCredentials(for: source.id)
+        moviesCache = nil; seriesCache = nil
         persist()
     }
 
@@ -133,6 +136,7 @@ public final class LibraryViewModel: ObservableObject {
     private func insert(source: PlaylistSource, channels: [Channel]) {
         state.sources.append(source)
         state.channelsBySource[source.id.uuidString] = prefixed(channels, source: source)
+        moviesCache = nil; seriesCache = nil
         persist()
     }
 
@@ -159,6 +163,9 @@ public final class LibraryViewModel: ObservableObject {
         errorMessage = nil
         do {
             try await operation()
+        } catch is CancellationError {
+            // إلغاء المهمة عند تبديل التبويب ليس خطأً يُعرض للمستخدم
+        } catch let error as URLError where error.code == .cancelled {
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }

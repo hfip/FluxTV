@@ -10,7 +10,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "1.0.0"
+    MARKETING_VERSION: "1.1.0"
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGNING_ALLOWED: NO
@@ -34,7 +34,7 @@ targets:
     info:
       path: Apps/iOS/Info.plist
       properties:
-        CFBundleDisplayName: FluxTV
+        CFBundleDisplayName: Klash
         CFBundleName: FluxTV
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -55,7 +55,7 @@ targets:
           - audio
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: "FluxTV uses your local network for the Apple TV setup page and the local timeshift buffer."
+        NSLocalNetworkUsageDescription: "Klash uses your local network for the Apple TV setup page and the local timeshift buffer."
         CFBundleLocalizations:
           - ar
           - en
@@ -82,7 +82,7 @@ targets:
     info:
       path: Apps/tvOS/Info.plist
       properties:
-        CFBundleDisplayName: FluxTV
+        CFBundleDisplayName: Klash
         CFBundleName: FluxTV
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -94,7 +94,7 @@ targets:
           - audio
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: "FluxTV uses your local network for the QR setup page and the local timeshift buffer."
+        NSLocalNetworkUsageDescription: "Klash uses your local network for the QR setup page and the local timeshift buffer."
         CFBundleLocalizations:
           - ar
           - en

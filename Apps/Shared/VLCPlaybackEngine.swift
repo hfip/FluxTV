@@ -66,7 +66,7 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine {
         state = .loading
         let media = VLCMedia(url: url)
         media.addOptions([
-            "network-caching": 1500,
+            "network-caching": 1000,
             "clock-jitter": 0,
             "clock-synchro": 0
         ])
@@ -119,6 +119,9 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine {
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
+                if self.player.isPlaying, self.state == .buffering || self.state == .loading {
+                    self.state = .playing
+                }
                 self.onTimeChange?(self.currentTime, self.duration)
             }
         }

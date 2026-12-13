@@ -43,6 +43,7 @@ public struct EpisodeItem: Identifiable, Hashable, Sendable {
 public extension LibraryViewModel {
     /// كل الأفلام من مصادر Xtream المحفوظة.
     func loadMovies() async -> [MovieItem] {
+        if let moviesCache { return moviesCache }
         var movies: [MovieItem] = []
         for source in state.sources where source.kind == .xtreamCodes {
             guard let credentials = KeychainStore.credentials(for: source.id) else { continue }
@@ -64,14 +65,16 @@ public extension LibraryViewModel {
                             containerExtension: stream.containerExtension ?? "mp4"))
                 }
             } catch {
-                errorMessage = error.localizedDescription
+                report(error)
             }
         }
+        if !movies.isEmpty { moviesCache = movies }
         return movies
     }
 
     /// كل المسلسلات من مصادر Xtream المحفوظة.
     func loadSeries() async -> [SeriesItem] {
+        if let seriesCache { return seriesCache }
         var allSeries: [SeriesItem] = []
         for source in state.sources where source.kind == .xtreamCodes {
             guard let credentials = KeychainStore.credentials(for: source.id) else { continue }
@@ -93,9 +96,10 @@ public extension LibraryViewModel {
                         plot: item.plot)
                 }
             } catch {
-                errorMessage = error.localizedDescription
+                report(error)
             }
         }
+        if !allSeries.isEmpty { seriesCache = allSeries }
         return allSeries
     }
 
@@ -118,9 +122,16 @@ public extension LibraryViewModel {
                 })
             }
         } catch {
-            errorMessage = error.localizedDescription
+            report(error)
             return []
         }
+    }
+
+    /// يعرض الخطأ للمستخدم متجاهلاً إلغاء المهام عند التنقل بين الشاشات.
+    func report(_ error: Error) {
+        if error is CancellationError { return }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return }
+        errorMessage = error.localizedDescription
     }
 
     // MARK: قفل التصنيفات

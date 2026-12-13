@@ -159,6 +159,7 @@ private struct PlayerContentView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(viewModel.channel.name)
                         .font(.title2.weight(.bold))
+                        .lineLimit(1)
                         .foregroundStyle(.white)
                     if let now = nowNext.now {
                         Text(now.title).foregroundStyle(.white.opacity(0.85))
@@ -211,7 +212,7 @@ private struct PlayerContentView: View {
                     }
                 }
 
-                HStack(spacing: 22) {
+                HStack(spacing: 34) {
                     Button { viewModel.zapPrevious() } label: {
                         Image(systemName: "backward.end.fill")
                     }
@@ -220,7 +221,7 @@ private struct PlayerContentView: View {
                     }
                     Button { viewModel.togglePlayPause() } label: {
                         Image(systemName: viewModel.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.title)
+                            .font(.largeTitle)
                     }
                     Button { viewModel.seek(by: 30) } label: {
                         Image(systemName: "goforward.30")
@@ -228,7 +229,10 @@ private struct PlayerContentView: View {
                     Button { viewModel.zapNext() } label: {
                         Image(systemName: "forward.end.fill")
                     }
+                }
+                .environment(\.layoutDirection, .leftToRight)
 
+                HStack(spacing: 28) {
                     Button {
                         viewModel.goLive()
                     } label: {
@@ -254,6 +258,7 @@ private struct PlayerContentView: View {
                     }
                     .accessibilityLabel(Text("aspect_fill"))
                 }
+                .environment(\.layoutDirection, .leftToRight)
                 .font(.title3)
                 .foregroundStyle(.white)
             }
