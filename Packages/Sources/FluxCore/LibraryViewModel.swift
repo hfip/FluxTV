@@ -4,7 +4,7 @@ import SwiftUI
 /// نموذج عرض المكتبة المشترك بين iOS وtvOS.
 @MainActor
 public final class LibraryViewModel: ObservableObject {
-    @Published public private(set) var state: LibraryState
+    @Published public internal(set) var state: LibraryState
     @Published public var isLoading = false
     @Published public var errorMessage: String?
 
