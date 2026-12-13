@@ -110,6 +110,8 @@ struct CachedImage: View {
                 }
             }
         }
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        .clipped()
         .task(id: url) {
             guard let url else { return }
             if let loaded = await PosterImageCache.shared.image(
@@ -367,6 +369,66 @@ struct PagedGrid<Content: View>: View {
     }
 }
 
+/// زر واضح لفتح قائمة كل الفئات بدل عرضها كلها كصفوف ملصقات.
+private struct AllCategoriesButton: View {
+    let count: Int
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "square.grid.2x2.fill")
+                Text("categories_all").font(.headline)
+                Text("\(count)").font(.subheadline).foregroundStyle(.secondary)
+                Spacer()
+                Image(systemName: "chevron.forward").font(.caption.weight(.bold))
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+    }
+}
+
+/// قائمة كل الفئات قابلة للبحث؛ النقر يفتح الفئة كاملة.
+private struct AllCategoriesView<Destination: View>: View {
+    let categories: [MediaCategory]
+    let promptKey: LocalizedStringKey
+    @ViewBuilder let destination: (MediaCategory) -> Destination
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var filtered: [MediaCategory] {
+        query.isEmpty ? categories
+            : categories.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(filtered) { category in
+                NavigationLink {
+                    destination(category)
+                } label: {
+                    Text(category.name).lineLimit(1)
+                }
+            }
+            .navigationTitle("categories_all")
+            .modifier(SearchableIfAvailable(query: $query, promptKey: promptKey))
+            #if os(iOS)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("cancel") { dismiss() }
+                }
+            }
+            #endif
+        }
+    }
+}
+
 // MARK: الأفلام (تحميل حسب الفئة)
 
 /// شاشة أفلام: فئات أولاً وصفوف مختصرة تُجلب عند الظهور، لا المكتبة كلها.
@@ -380,6 +442,7 @@ struct MoviesView: View {
     @State private var searchingAll = false
     @State private var openedMovie: MovieItem?
     @State private var playing: Channel?
+    @State private var showAllCategories = false
 
     private var visibleCategories: [MediaCategory] {
         categories.filter { !library.isCategoryHidden($0.name) }
@@ -426,6 +489,9 @@ struct MoviesView: View {
                         HeroCarousel(items: heroItems) { item in
                             openedMovie = pool.first { $0.id == item.id }
                         }
+                        AllCategoriesButton(count: visibleCategories.count) {
+                            showAllCategories = true
+                        }
                         let recent = library.recentItems(movies: true)
                         if !recent.isEmpty {
                             SectionTitle(key: "continue_watching")
@@ -439,7 +505,7 @@ struct MoviesView: View {
                                 openedMovie = pool.first { $0.id == item.id }
                             }
                         }
-                        ForEach(visibleCategories) { category in
+                        ForEach(Array(visibleCategories.prefix(5))) { category in
                             MovieCategoryRow(category: category, library: library,
                                              initial: rows[category.id]) { items in
                                 rows[category.id] = items
@@ -457,6 +523,12 @@ struct MoviesView: View {
         .onChange(of: query) { _, _ in searchAllResults = nil }
         .navigationDestination(item: $openedMovie) { movie in
             MovieDetailView(movie: movie, library: library)
+        }
+        .sheet(isPresented: $showAllCategories) {
+            AllCategoriesView(categories: visibleCategories,
+                              promptKey: "search_movies") { category in
+                MovieCategoryView(category: category, library: library)
+            }
         }
         .task {
             categories = await library.loadMovieCategories()
@@ -634,6 +706,7 @@ struct SeriesView: View {
     @State private var searchingAll = false
     @State private var openedSeries: SeriesItem?
     @State private var playing: Channel?
+    @State private var showAllCategories = false
 
     private var visibleCategories: [MediaCategory] {
         categories.filter { !library.isCategoryHidden($0.name) }
@@ -676,6 +749,9 @@ struct SeriesView: View {
                         HeroCarousel(items: heroItems) { item in
                             openedSeries = pool.first { $0.id == item.id }
                         }
+                        AllCategoriesButton(count: visibleCategories.count) {
+                            showAllCategories = true
+                        }
                         let recent = library.recentItems(episodes: true)
                         if !recent.isEmpty {
                             SectionTitle(key: "continue_watching")
@@ -689,7 +765,7 @@ struct SeriesView: View {
                                 openedSeries = pool.first { $0.id == item.id }
                             }
                         }
-                        ForEach(visibleCategories) { category in
+                        ForEach(Array(visibleCategories.prefix(5))) { category in
                             SeriesCategoryRow(category: category, library: library,
                                               initial: rows[category.id]) { items in
                                 rows[category.id] = items
@@ -707,6 +783,12 @@ struct SeriesView: View {
         .onChange(of: query) { _, _ in searchAllResults = nil }
         .navigationDestination(item: $openedSeries) { item in
             SeriesDetailView(series: item, library: library)
+        }
+        .sheet(isPresented: $showAllCategories) {
+            AllCategoriesView(categories: visibleCategories,
+                              promptKey: "search_series") { category in
+                SeriesCategoryView(category: category, library: library)
+            }
         }
         .task {
             categories = await library.loadSeriesCategories()
@@ -903,36 +985,49 @@ private struct DetailHeader: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 Text(title)
-                    .font(.system(size: 32, weight: .bold, design: .rounded))
-                    .lineLimit(3)
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 if let metaLine {
                     Text(metaLine)
                         .font(.headline)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let plot, !plot.isEmpty {
-                    Text(plot).font(.body).foregroundStyle(.primary.opacity(0.9))
+                    Text(plot)
+                        .font(.body)
+                        .foregroundStyle(.primary.opacity(0.9))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if let cast, !cast.isEmpty {
-                    LabeledContent("cast") {
-                        Text(cast).multilineTextAlignment(.trailing)
-                    }
-                    .font(.subheadline)
-                }
-                if let director, !director.isEmpty {
-                    LabeledContent("director") {
-                        Text(director).multilineTextAlignment(.trailing)
-                    }
-                    .font(.subheadline)
-                }
-                if let country, !country.isEmpty {
-                    LabeledContent("country") {
-                        Text(country).multilineTextAlignment(.trailing)
-                    }
-                    .font(.subheadline)
-                }
+                detailRow(label: "cast", value: cast)
+                detailRow(label: "director", value: director)
+                detailRow(label: "country", value: country)
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// صف بيانات يلتف داخل عرض الشاشة ولا يوسّع الحاوية أبداً.
+    @ViewBuilder
+    private func detailRow(label: LocalizedStringKey, value: String?) -> some View {
+        if let value, !value.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(label)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(value)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -1009,7 +1104,8 @@ private struct DetailActions: View {
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
             }
         }
-        .padding(.horizontal, 20)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 16)
     }
 }
 
@@ -1060,6 +1156,7 @@ private struct MovieDetailView: View {
                     })
                     .padding(.bottom, 32)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 16)
         }
         .task {
@@ -1074,18 +1171,19 @@ private struct MovieDetailView: View {
 /// بطاقة حلقة بأبعاد ثابتة: صورة 16:9 وتحتها S/E والمدة، بلا تداخل.
 private struct EpisodeCard: View {
     let episode: EpisodeItem
-    let width: CGFloat
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            CachedImage(url: episode.posterURL, targetWidth: width,
+            CachedImage(url: episode.posterURL, targetWidth: 340,
                         systemImage: "play.rectangle")
-                .frame(width: width, height: width * 9 / 16)
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .frame(maxWidth: .infinity)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 14))
             HStack(spacing: 8) {
                 Text("S\(episode.season) E\(episode.episodeNumber)")
                     .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .lineLimit(1)
                 if let duration = episode.durationText {
                     Text(duration)
                         .font(.caption)
@@ -1094,14 +1192,14 @@ private struct EpisodeCard: View {
                 }
                 Spacer(minLength: 0)
             }
-            .frame(width: width)
             Text(episode.title)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .frame(width: width, alignment: .leading)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(width: width)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
 }
@@ -1119,11 +1217,19 @@ private struct SeriesDetailView: View {
 
     private var horizontal: Bool { episodeCardLayout == "horizontal" }
 
-    private var cardWidth: CGFloat {
+    private var rowCardWidth: CGFloat {
         #if os(tvOS)
-        horizontal ? 420 : 340
+        380
         #else
-        horizontal ? 240 : 168
+        165
+        #endif
+    }
+
+    private var gridColumns: [GridItem] {
+        #if os(tvOS)
+        [GridItem(.adaptive(minimum: 320, maximum: 420), spacing: 32)]
+        #else
+        [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 14)]
         #endif
     }
 
@@ -1186,7 +1292,7 @@ private struct SeriesDetailView: View {
                             Text("\(season.season)")
                         }
                         .font(.title3.weight(.bold))
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, 16)
 
                         if horizontal {
                             ScrollView(.horizontal, showsIndicators: false) {
@@ -1195,23 +1301,21 @@ private struct SeriesDetailView: View {
                                         episodeButton(episode)
                                     }
                                 }
-                                .padding(.horizontal, 20)
+                                .padding(.horizontal, 16)
                             }
                         } else {
-                            LazyVGrid(
-                                columns: [GridItem(.adaptive(minimum: cardWidth,
-                                                             maximum: cardWidth),
-                                                   spacing: 16)],
-                                alignment: .leading, spacing: 20) {
+                            LazyVGrid(columns: gridColumns,
+                                      alignment: .leading, spacing: 20) {
                                 ForEach(season.episodes) { episode in
                                     episodeButton(episode)
                                 }
                             }
-                            .padding(.horizontal, 20)
+                            .padding(.horizontal, 16)
                         }
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 16)
             .padding(.bottom, 32)
         }
@@ -1231,8 +1335,10 @@ private struct SeriesDetailView: View {
             library.markWatched(episode.asChannel)
             playing = episode.asChannel
         } label: {
-            EpisodeCard(episode: episode, width: cardWidth)
+            EpisodeCard(episode: episode)
                 .foregroundStyle(.primary)
+                .frame(width: horizontal ? rowCardWidth : nil)
+                .frame(maxWidth: horizontal ? nil : .infinity)
         }
         .buttonStyle(.plain)
     }

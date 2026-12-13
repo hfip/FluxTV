@@ -97,6 +97,22 @@
         }
       }
     },
+    "categories_all": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "كل الفئات"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Categories"
+          }
+        }
+      }
+    },
     "all_channels": {
       "localizations": {
         "ar": {
