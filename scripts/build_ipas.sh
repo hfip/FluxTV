@@ -11,6 +11,24 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 command -v xcodebuild >/dev/null || { echo "خطأ: xcodebuild غير موجود. ثبّت Xcode." >&2; exit 1; }
+
+# AetherEngine يتطلب Xcode 27؛ نختار أحدث Xcode مثبت على الجهاز إن وُجد
+# بدل الافتراضي الذي قد يكون أقدم فيفشل تجميع الحزمة.
+best_app=""
+best_version=""
+for app in /Applications/Xcode*.app; do
+  [[ -d "$app" ]] || continue
+  version="$(defaults read "$app/Contents/version" CFBundleShortVersionString 2>/dev/null || echo 0)"
+  echo "::notice::Xcode متاح: $app ($version)"
+  if [[ -z "$best_version" ]] || [[ "$(printf '%s\n%s\n' "$best_version" "$version" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" == "$version" ]]; then
+    best_version="$version"
+    best_app="$app"
+  fi
+done
+if [[ -n "$best_app" ]]; then
+  export DEVELOPER_DIR="$best_app/Contents/Developer"
+fi
+echo "::notice::Xcode المستخدم: $(xcodebuild -version | tr '\n' ' ')"
 if ! command -v xcodegen >/dev/null; then
   echo "xcodegen غير موجود، جارٍ التثبيت عبر Homebrew..."
   brew install xcodegen
