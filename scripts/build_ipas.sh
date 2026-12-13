@@ -37,27 +37,40 @@ pod install
 
 build_ipa() {
   local scheme="$1" sdk="$2" destination="$3" output_name="$4"
+  mkdir -p build
   local derived="build/DerivedData-${scheme}"
   local products="${derived}/Build/Products/Release-${sdk}"
   local app_path="${products}/FluxTV.app"
   local staging="build/staging-${scheme}"
 
   echo "==> حلّ حزم Swift Package Manager لـ ${scheme}"
-  xcodebuild -workspace FluxTV.xcworkspace -scheme "$scheme" \
-    -resolvePackageDependencies
+  if ! xcodebuild -workspace FluxTV.xcworkspace -scheme "$scheme" \
+      -resolvePackageDependencies > "build/resolve-${scheme}.log" 2>&1; then
+    tail -n 60 "build/resolve-${scheme}.log"
+    grep -m 10 -E "error:|failed|Could not" "build/resolve-${scheme}.log" \
+      | while IFS= read -r line; do echo "::error::${line}"; done || true
+    exit 1
+  fi
 
   echo "==> بناء ${scheme} (Release، بدون توقيع)"
-  xcodebuild \
-    -workspace FluxTV.xcworkspace \
-    -scheme "$scheme" \
-    -configuration Release \
-    -sdk "$sdk" \
-    -destination "$destination" \
-    -derivedDataPath "$derived" \
-    CODE_SIGNING_ALLOWED=NO \
-    CODE_SIGNING_REQUIRED=NO \
-    CODE_SIGN_IDENTITY="" \
-    build
+  if ! xcodebuild \
+      -workspace FluxTV.xcworkspace \
+      -scheme "$scheme" \
+      -configuration Release \
+      -sdk "$sdk" \
+      -destination "$destination" \
+      -derivedDataPath "$derived" \
+      CODE_SIGNING_ALLOWED=NO \
+      CODE_SIGNING_REQUIRED=NO \
+      CODE_SIGN_IDENTITY="" \
+      build > "build/build-${scheme}.log" 2>&1; then
+    tail -n 80 "build/build-${scheme}.log"
+    # إظهار أول أسطر الخطأ كتعليقات حتى تُقرأ دون فتح السجل الكامل
+    grep -m 15 "error:" "build/build-${scheme}.log" \
+      | while IFS= read -r line; do echo "::error::${line}"; done || true
+    exit 1
+  fi
+  tail -n 5 "build/build-${scheme}.log"
 
   [[ -d "$app_path" ]] || { echo "خطأ: لم يُنتج البناء ${app_path}" >&2; exit 1; }
 
