@@ -142,7 +142,18 @@ private struct ChannelListPane: View {
     @State private var displayCount = 60
     @State private var selected: Channel?
     @State private var playing: Channel?
+    @State private var playEngine: PlayerEngineKind?
     @State private var pendingLocked: Channel?
+
+    private func play(_ channel: Channel, engine: PlayerEngineKind?) {
+        playEngine = engine
+        if library.isCategoryLocked(channel.groupTitle), ParentalLock.isPINSet {
+            pendingLocked = channel
+        } else {
+            library.markWatched(channel)
+            playing = channel
+        }
+    }
 
     private var categories: [(name: String, count: Int)] {
         channels.groupedByCategory().map { (name: $0.category, count: $0.channels.count) }
@@ -223,6 +234,9 @@ private struct ChannelListPane: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        .modifier(ChannelContextMenu(
+                            channel: channel, library: library,
+                            onPlay: { play(channel, engine: $0) }))
                     }
                     if displayCount < shownChannels.count {
                         Button("show_all") { displayCount += 60 }
@@ -244,14 +258,16 @@ private struct ChannelListPane: View {
                         Text("\(days)").font(.title3).foregroundStyle(.secondary)
                     }
                     Button {
-                        if library.isCategoryLocked(channel.groupTitle),
-                           ParentalLock.isPINSet {
-                            pendingLocked = channel
-                        } else {
-                            playing = channel
-                        }
+                        play(channel, engine: nil)
                     } label: {
                         Label("tab_live", systemImage: "play.fill")
+                    }
+                    Menu {
+                        ForEach(PlayerEngineKind.allCases) { kind in
+                            Button(kind.displayName) { play(channel, engine: kind) }
+                        }
+                    } label: {
+                        Label("play_with", systemImage: "play.circle")
                     }
                     Button {
                         library.toggleFavorite(channel)
@@ -267,7 +283,8 @@ private struct ChannelListPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(80)
         .fullScreenCover(item: $playing) { channel in
-            PlayerScreen(channel: channel, channels: shownChannels, library: library)
+            PlayerScreen(channel: channel, channels: shownChannels, library: library,
+                         engineOverride: playEngine)
         }
         .sheet(item: $pendingLocked) { channel in
             PINPromptView { playing = channel }
@@ -358,6 +375,7 @@ private struct SettingsPane: View {
     @State private var newPIN = ""
     @State private var pinIsSet = ParentalLock.isPINSet
     @AppStorage("episodeCardLayout") private var episodeCardLayout = "vertical"
+    @AppStorage("playerEngine") private var playerEngine = "vlc"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -409,6 +427,18 @@ private struct SettingsPane: View {
                         }
                     }
                     .padding(.vertical, 12)
+                }
+            }
+            Text("player_engine").font(.title2.weight(.semibold)).padding(.top, 24)
+            HStack(spacing: 32) {
+                ForEach(PlayerEngineKind.allCases) { kind in
+                    Button {
+                        playerEngine = kind.rawValue
+                    } label: {
+                        Label(kind.displayName,
+                              systemImage: playerEngine == kind.rawValue
+                                ? "checkmark.circle.fill" : "play.rectangle")
+                    }
                 }
             }
             Text("episode_layout").font(.title2.weight(.semibold)).padding(.top, 24)

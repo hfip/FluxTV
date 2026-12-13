@@ -16,6 +16,9 @@ public final class LibraryViewModel: ObservableObject {
     var seriesByCategoryCache: [String: [SeriesItem]] = [:]
     var allMoviesCache: [MovieItem]?
     var allSeriesCache: [SeriesItem]?
+    /// طلبات جلب فئات جارية: تُشارك بين الصفوف ولا تُلغى بمغادرة الشاشة.
+    var movieCategoryTasks: [String: Task<[MovieItem]?, Never>] = [:]
+    var seriesCategoryTasks: [String: Task<[SeriesItem]?, Never>] = [:]
 
     public init(store: LibraryStore = LibraryStore()) {
         self.store = store
@@ -47,6 +50,7 @@ public final class LibraryViewModel: ObservableObject {
     }
 
     public func markWatched(_ channel: Channel) {
+        state.watchedItemIDs.insert(channel.id)
         state.recentChannelIDs.removeAll { $0 == channel.id }
         state.recentChannelIDs.insert(channel.id, at: 0)
         state.recentChannelIDs = Array(state.recentChannelIDs.prefix(30))

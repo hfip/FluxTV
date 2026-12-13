@@ -19,6 +19,10 @@ public final class PlayerViewModel: ObservableObject {
     @Published public private(set) var mode: PlayerMode = .live
     @Published public private(set) var bufferedSeconds: TimeInterval = 0
     @Published public var bufferCapacityMinutes: Int = 30
+    /// شارات معلومات البث من المحرك الحالي (قد تكون فارغة).
+    @Published public private(set) var streamBadges: [String] = []
+    /// نص الترجمة الحالي إن سلّمه المحرك للتطبيق ليرسمه.
+    @Published public private(set) var subtitleText: String?
 
     public let engine: any PlaybackEngine
     private var proxy: TimeshiftProxy?
@@ -40,9 +44,14 @@ public final class PlayerViewModel: ObservableObject {
         }
         engine.onTimeChange = { [weak self] current, total in
             Task { @MainActor in
-                self?.currentTime = current
-                self?.duration = total
+                guard let self else { return }
+                self.currentTime = current
+                self.duration = total
+                self.refreshStreamInfo()
             }
+        }
+        engine.onInfoChange = { [weak self] in
+            Task { @MainActor in self?.refreshStreamInfo() }
         }
     }
 
@@ -67,6 +76,24 @@ public final class PlayerViewModel: ObservableObject {
         mode = isVOD ? .vod : .live
         engine.load(url: channel.streamURL)
         engine.play()
+    }
+
+    private func refreshStreamInfo() {
+        let badges = engine.streamBadges
+        if badges != streamBadges { streamBadges = badges }
+        let text = engine.subtitleText
+        if text != subtitleText { subtitleText = text }
+    }
+
+    /// تبديل المحتوى داخل المشغّل نفسه (من شرائح المفضلة/الأخيرة/المباريات).
+    public func play(_ newChannel: Channel) {
+        channel = newChannel
+        proxy?.stop()
+        proxy = nil
+        bufferedSeconds = 0
+        streamBadges = []
+        subtitleText = nil
+        start()
     }
 
     public func stop() {

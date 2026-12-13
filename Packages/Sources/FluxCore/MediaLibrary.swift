@@ -183,15 +183,29 @@ public extension LibraryViewModel {
     }
 
     /// أفلام فئة واحدة فقط عبر category_id، مع ذاكرة لكل فئة.
-    func loadMovies(category: MediaCategory) async -> [MovieItem] {
+    /// يعيد nil عند الفشل أو الإلغاء حتى لا تُعرض رسالة فراغ كاذبة،
+    /// والطلب الجاري يُشارك بين الصفوف ولا يلغيه تمرير الشاشة.
+    func loadMoviesResult(category: MediaCategory) async -> [MovieItem]? {
         if let cached = moviesByCategoryCache[category.id] { return cached }
+        if let running = movieCategoryTasks[category.id] { return await running.value }
+        let task = Task { [weak self] () -> [MovieItem]? in
+            guard let self else { return nil }
+            return await self.fetchMovies(category: category)
+        }
+        movieCategoryTasks[category.id] = task
+        let result = await task.value
+        movieCategoryTasks[category.id] = nil
+        return result
+    }
+
+    private func fetchMovies(category: MediaCategory) async -> [MovieItem]? {
         let key = "movies-\(category.id)"
         if let cached = MediaDiskCache.load([MovieItem].self, key: key) {
             moviesByCategoryCache[category.id] = cached
             return cached
         }
         guard let credentials = KeychainStore.credentials(for: category.sourceID) else {
-            return []
+            return nil
         }
         let client = XtreamClient(credentials: credentials)
         do {
@@ -203,20 +217,37 @@ public extension LibraryViewModel {
             return movies
         } catch {
             report(error)
-            return []
+            return nil
         }
     }
 
+    func loadMovies(category: MediaCategory) async -> [MovieItem] {
+        await loadMoviesResult(category: category) ?? []
+    }
+
     /// مسلسلات فئة واحدة فقط عبر category_id، مع ذاكرة لكل فئة.
-    func loadSeries(category: MediaCategory) async -> [SeriesItem] {
+    /// nil عند الفشل أو الإلغاء، والقائمة الفارغة تعني فراغاً حقيقياً فقط.
+    func loadSeriesResult(category: MediaCategory) async -> [SeriesItem]? {
         if let cached = seriesByCategoryCache[category.id] { return cached }
+        if let running = seriesCategoryTasks[category.id] { return await running.value }
+        let task = Task { [weak self] () -> [SeriesItem]? in
+            guard let self else { return nil }
+            return await self.fetchSeries(category: category)
+        }
+        seriesCategoryTasks[category.id] = task
+        let result = await task.value
+        seriesCategoryTasks[category.id] = nil
+        return result
+    }
+
+    private func fetchSeries(category: MediaCategory) async -> [SeriesItem]? {
         let key = "series-\(category.id)"
         if let cached = MediaDiskCache.load([SeriesItem].self, key: key) {
             seriesByCategoryCache[category.id] = cached
             return cached
         }
         guard let credentials = KeychainStore.credentials(for: category.sourceID) else {
-            return []
+            return nil
         }
         let client = XtreamClient(credentials: credentials)
         do {
@@ -228,8 +259,12 @@ public extension LibraryViewModel {
             return series
         } catch {
             report(error)
-            return []
+            return nil
         }
+    }
+
+    func loadSeries(category: MediaCategory) async -> [SeriesItem] {
+        await loadSeriesResult(category: category) ?? []
     }
 
     /// عدد عناصر فئة إن كانت محمّلة أصلاً، دون أي جلب جديد.
@@ -434,9 +469,20 @@ public extension LibraryViewModel {
         store.save(state)
     }
 
-    /// قنوات ظاهرة (ليست في فئة مخفية).
+    func isWatched(_ id: String) -> Bool { state.watchedItemIDs.contains(id) }
+
+    func toggleWatched(_ id: String) {
+        if state.watchedItemIDs.contains(id) {
+            state.watchedItemIDs.remove(id)
+        } else {
+            state.watchedItemIDs.insert(id)
+        }
+        store.save(state)
+    }
+
+    /// قنوات ظاهرة (ليست في فئة مخفية ولا أخفاها المستخدم بنفسه).
     var visibleChannels: [Channel] {
-        allChannels.filter { !isCategoryHidden($0.groupTitle) }
+        allChannels.filter { !isCategoryHidden($0.groupTitle) && !isItemHidden($0.id) }
     }
 
     /// قنوات رياضية من مكتبة المستخدم بكلمات مفتاحية في الاسم أو الفئة.

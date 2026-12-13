@@ -94,10 +94,13 @@ struct CachedImage: View {
     var contentMode: ContentMode = .fill
     var systemImage: String = "film"
     @State private var image: UIImage?
+    /// الرابط الذي تنتمي إليه الصورة الحالية؛ يمنع عرض صورة عنصر سابق
+    /// عند إعادة استخدام الخلية لعنصر جديد أثناء التمرير.
+    @State private var loadedURL: URL?
 
     var body: some View {
         Group {
-            if let image {
+            if let image, loadedURL == url {
                 Image(uiImage: image)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
@@ -113,10 +116,20 @@ struct CachedImage: View {
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .clipped()
         .task(id: url) {
-            guard let url else { return }
+            guard let url else {
+                image = nil
+                loadedURL = nil
+                return
+            }
+            if loadedURL != url {
+                image = nil
+                loadedURL = nil
+            }
             if let loaded = await PosterImageCache.shared.image(
-                for: url, maxPixelSize: targetWidth * 2) {
+                for: url, maxPixelSize: targetWidth * 2),
+               !Task.isCancelled {
                 image = loaded
+                loadedURL = url
             }
         }
     }
@@ -223,6 +236,7 @@ struct PosterCard: View {
     let posterURL: URL?
     let systemImage: String
     var width: CGFloat = 110
+    var isWatched: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -230,6 +244,13 @@ struct PosterCard: View {
                 .frame(width: width, height: width * 1.5)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(alignment: .topTrailing) {
+                    if isWatched {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.white, .orange)
+                            .padding(6)
+                    }
+                }
             Text(title)
                 .font(.subheadline)
                 .lineLimit(2)
@@ -311,6 +332,182 @@ func heroSubtitle(rating: String?, extra: String?) -> String? {
     }
     if let extra, !extra.isEmpty { parts.append(extra) }
     return parts.isEmpty ? nil : parts.joined(separator: " · ")
+}
+
+// MARK: قوائم الضغط المطوّل
+
+/// بطاقة معاينة عريضة تظهر مع قائمة الضغط المطوّل.
+struct ItemPreviewCard: View {
+    let title: String
+    let posterURL: URL?
+    let meta: String?
+    let systemImage: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            CachedImage(url: posterURL, targetWidth: 640, systemImage: systemImage)
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .clipped()
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline).lineLimit(2)
+                if let meta, !meta.isEmpty {
+                    Text(meta).font(.subheadline).foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 14)
+        }
+        .frame(width: 320)
+    }
+}
+
+/// قائمة «تشغيل باستخدام»: المحركات الداخلية والفتح في تطبيق خارجي.
+@ViewBuilder
+func playWithMenu(streamURL: URL?,
+                  onPlay: @escaping (PlayerEngineKind?) -> Void) -> some View {
+    Menu {
+        ForEach(PlayerEngineKind.allCases) { kind in
+            Button {
+                onPlay(kind)
+            } label: {
+                Label(kind.displayName, systemImage: "play.rectangle")
+            }
+        }
+        if let streamURL {
+            Divider()
+            Button {
+                ExternalPlayer.openInVLC(url: streamURL)
+            } label: {
+                Label("open_in_vlc", systemImage: "arrow.up.forward.app")
+            }
+            Button {
+                ExternalPlayer.openInInfuse(url: streamURL)
+            } label: {
+                Label("open_in_infuse", systemImage: "arrow.up.forward.app")
+            }
+        }
+    } label: {
+        Label("play_with", systemImage: "play.circle")
+    }
+}
+
+/// قائمة سياقية لفيلم: معاينة وتشغيل ومحرك وقائمتي ومُشاهَد وإخفاء.
+struct MovieContextMenu: ViewModifier {
+    let movie: MovieItem
+    @ObservedObject var library: LibraryViewModel
+    let onPlay: (PlayerEngineKind?) -> Void
+    let onOpen: () -> Void
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            Button { onPlay(nil) } label: {
+                Label("play", systemImage: "play.fill")
+            }
+            playWithMenu(streamURL: movie.streamURL, onPlay: onPlay)
+            Button { onOpen() } label: {
+                Label("info", systemImage: "info.circle")
+            }
+            Button { library.toggleItemFavorite(movie.id) } label: {
+                Label(library.isItemFavorite(movie.id)
+                        ? "remove_from_my_list" : "add_to_my_list",
+                      systemImage: library.isItemFavorite(movie.id)
+                        ? "heart.slash" : "heart")
+            }
+            Button { library.toggleWatched(movie.id) } label: {
+                Label(library.isWatched(movie.id)
+                        ? "unmark_watched" : "mark_watched",
+                      systemImage: library.isWatched(movie.id)
+                        ? "checkmark.circle.fill" : "checkmark.circle")
+            }
+            Button(role: .destructive) { library.toggleItemHidden(movie.id) } label: {
+                Label("hide_item", systemImage: "eye.slash")
+            }
+        } preview: {
+            ItemPreviewCard(
+                title: movie.name, posterURL: movie.posterURL,
+                meta: heroSubtitle(rating: movie.rating, extra: movie.categoryName),
+                systemImage: "film")
+        }
+    }
+}
+
+/// قائمة سياقية لمسلسل؛ التشغيل يبدأ من أول حلقة.
+struct SeriesContextMenu: ViewModifier {
+    let series: SeriesItem
+    @ObservedObject var library: LibraryViewModel
+    let onPlay: (PlayerEngineKind?) -> Void
+    let onOpen: () -> Void
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            Button { onPlay(nil) } label: {
+                Label("play", systemImage: "play.fill")
+            }
+            playWithMenu(streamURL: nil, onPlay: onPlay)
+            Button { onOpen() } label: {
+                Label("info", systemImage: "info.circle")
+            }
+            Button { library.toggleItemFavorite(series.id) } label: {
+                Label(library.isItemFavorite(series.id)
+                        ? "remove_from_my_list" : "add_to_my_list",
+                      systemImage: library.isItemFavorite(series.id)
+                        ? "heart.slash" : "heart")
+            }
+            Button { library.toggleWatched(series.id) } label: {
+                Label(library.isWatched(series.id)
+                        ? "unmark_watched" : "mark_watched",
+                      systemImage: library.isWatched(series.id)
+                        ? "checkmark.circle.fill" : "checkmark.circle")
+            }
+            Button(role: .destructive) { library.toggleItemHidden(series.id) } label: {
+                Label("hide_item", systemImage: "eye.slash")
+            }
+        } preview: {
+            ItemPreviewCard(
+                title: series.name,
+                posterURL: series.backdropURL ?? series.posterURL,
+                meta: heroSubtitle(rating: series.rating,
+                                   extra: series.releaseYear ?? series.genre
+                                       ?? series.categoryName),
+                systemImage: "rectangle.stack")
+        }
+    }
+}
+
+/// قائمة سياقية لقناة مباشرة.
+struct ChannelContextMenu: ViewModifier {
+    let channel: Channel
+    @ObservedObject var library: LibraryViewModel
+    let onPlay: (PlayerEngineKind?) -> Void
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            Button { onPlay(nil) } label: {
+                Label("play", systemImage: "play.fill")
+            }
+            playWithMenu(streamURL: channel.streamURL, onPlay: onPlay)
+            Button { library.toggleFavorite(channel) } label: {
+                Label(library.isFavorite(channel)
+                        ? "remove_favorite" : "add_favorite",
+                      systemImage: library.isFavorite(channel)
+                        ? "star.slash" : "star")
+            }
+            Button { library.toggleWatched(channel.id) } label: {
+                Label(library.isWatched(channel.id)
+                        ? "unmark_watched" : "mark_watched",
+                      systemImage: library.isWatched(channel.id)
+                        ? "checkmark.circle.fill" : "checkmark.circle")
+            }
+            Button(role: .destructive) { library.toggleItemHidden(channel.id) } label: {
+                Label("hide_item", systemImage: "eye.slash")
+            }
+        } preview: {
+            ItemPreviewCard(title: channel.name, posterURL: channel.logoURL,
+                            meta: channel.groupTitle, systemImage: "tv")
+        }
+    }
 }
 
 /// ترويسة صف فئة: الاسم والعدد المعروف ورابط عرض الكل.
@@ -442,10 +639,17 @@ struct MoviesView: View {
     @State private var searchingAll = false
     @State private var openedMovie: MovieItem?
     @State private var playing: Channel?
+    @State private var playEngine: PlayerEngineKind?
     @State private var showAllCategories = false
 
     private var visibleCategories: [MediaCategory] {
         categories.filter { !library.isCategoryHidden($0.name) }
+    }
+
+    private func play(_ movie: MovieItem, engine: PlayerEngineKind?) {
+        library.markWatched(movie.asChannel)
+        playEngine = engine
+        playing = movie.asChannel
     }
 
     /// عناصر محمّلة أصلاً (من صفوف الفئات الأولى) للواجهة وأفضل 20 والبحث الفوري.
@@ -511,6 +715,8 @@ struct MoviesView: View {
                                 rows[category.id] = items
                             } onOpen: { movie in
                                 openedMovie = movie
+                            } onPlay: { movie, engine in
+                                play(movie, engine: engine)
                             }
                         }
                     }
@@ -532,14 +738,18 @@ struct MoviesView: View {
         }
         .task {
             categories = await library.loadMovieCategories()
-            // أول ثلاث فئات فقط للواجهة العلوية، والباقي عند التمرير إليها.
-            for category in visibleCategories.prefix(3) where rows[category.id] == nil {
-                rows[category.id] = await library.loadMovies(category: category)
-            }
             loaded = true
+            // أول ثلاث فئات فقط للواجهة العلوية، والباقي عند التمرير إليها.
+            // الفشل لا يُحفظ كقائمة فارغة حتى يعيد الصف المحاولة بنفسه.
+            for category in visibleCategories.prefix(3) where rows[category.id] == nil {
+                if let items = await library.loadMoviesResult(category: category) {
+                    rows[category.id] = items
+                }
+            }
         }
         .fullScreenCover(item: $playing) { channel in
-            PlayerScreen(channel: channel, channels: [channel], library: library)
+            PlayerScreen(channel: channel, channels: [channel], library: library,
+                         engineOverride: playEngine)
         }
     }
 
@@ -580,9 +790,14 @@ struct MoviesView: View {
                         openedMovie = movie
                     } label: {
                         PosterCard(title: movie.name, posterURL: movie.posterURL,
-                                   systemImage: "film")
+                                   systemImage: "film",
+                                   isWatched: library.isWatched(movie.id))
                     }
                     .buttonStyle(.plain)
+                    .modifier(MovieContextMenu(
+                        movie: movie, library: library,
+                        onPlay: { play(movie, engine: $0) },
+                        onOpen: { openedMovie = movie }))
                 }
             }
             .padding(.vertical, 18)
@@ -591,17 +806,24 @@ struct MoviesView: View {
 }
 
 /// صف فئة أفلام مختصر يُجلب عند ظهوره أول مرة فقط.
+/// أثناء الجلب: مؤشر تحميل بلا عدّاد؛ الفراغ لا يظهر إلا بعد جلب ناجح فارغ،
+/// والفشل يعرض إعادة محاولة بدل رسالة «لا أفلام» الكاذبة.
 private struct MovieCategoryRow: View {
     let category: MediaCategory
     @ObservedObject var library: LibraryViewModel
     let initial: [MovieItem]?
     let onLoaded: ([MovieItem]) -> Void
     let onOpen: (MovieItem) -> Void
+    let onPlay: (MovieItem, PlayerEngineKind?) -> Void
     @State private var items: [MovieItem]?
+    @State private var failed = false
+    @State private var attempt = 0
 
     private var visible: [MovieItem] {
         (items ?? initial ?? []).filter { !library.isItemHidden($0.id) }
     }
+
+    private var isLoading: Bool { items == nil && initial == nil && !failed }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -609,13 +831,30 @@ private struct MovieCategoryRow: View {
                 MovieCategoryView(category: category, library: library)
             } label: {
                 CategoryRowHeader(name: category.name,
-                                  count: items?.count ?? initial?.count)
+                                  count: isLoading || failed
+                                    ? nil : (items?.count ?? initial?.count))
                     .foregroundStyle(.primary)
             }
             .buttonStyle(.plain)
 
-            if items == nil && initial == nil {
-                ProgressView().padding(.horizontal)
+            if isLoading {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text("loading").font(.subheadline).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal)
+                .frame(height: 60, alignment: .leading)
+            } else if failed {
+                HStack(spacing: 12) {
+                    Text("load_failed").font(.subheadline).foregroundStyle(.secondary)
+                    Button("retry") {
+                        failed = false
+                        attempt += 1
+                    }
+                    .font(.subheadline.weight(.semibold))
+                }
+                .padding(.horizontal)
+                .frame(height: 60, alignment: .leading)
             } else if visible.isEmpty {
                 Text("no_movies").font(.subheadline).foregroundStyle(.secondary)
                     .padding(.horizontal)
@@ -627,20 +866,28 @@ private struct MovieCategoryRow: View {
                                 onOpen(movie)
                             } label: {
                                 PosterCard(title: movie.name, posterURL: movie.posterURL,
-                                           systemImage: "film")
+                                           systemImage: "film",
+                                           isWatched: library.isWatched(movie.id))
                             }
                             .buttonStyle(.plain)
+                            .modifier(MovieContextMenu(
+                                movie: movie, library: library,
+                                onPlay: { onPlay(movie, $0) },
+                                onOpen: { onOpen(movie) }))
                         }
                     }
                     .padding(.horizontal)
                 }
             }
         }
-        .task(id: category.id) {
+        .task(id: "\(category.id)-\(attempt)") {
             guard items == nil, initial == nil else { return }
-            let loaded = await library.loadMovies(category: category)
-            items = loaded
-            onLoaded(loaded)
+            if let loaded = await library.loadMoviesResult(category: category) {
+                items = loaded
+                onLoaded(loaded)
+            } else if !Task.isCancelled {
+                failed = true
+            }
         }
     }
 }
@@ -651,8 +898,12 @@ private struct MovieCategoryView: View {
     @ObservedObject var library: LibraryViewModel
     @State private var movies: [MovieItem] = []
     @State private var loaded = false
+    @State private var failed = false
+    @State private var attempt = 0
     @State private var query = ""
     @State private var openedMovie: MovieItem?
+    @State private var playing: Channel?
+    @State private var playEngine: PlayerEngineKind?
 
     private var shown: [MovieItem] {
         movies.filter {
@@ -665,6 +916,18 @@ private struct MovieCategoryView: View {
         Group {
             if !loaded {
                 ProgressView().controlSize(.large)
+            } else if failed {
+                ContentUnavailableView {
+                    Label("load_failed", systemImage: "wifi.exclamationmark")
+                } actions: {
+                    Button("retry") {
+                        failed = false
+                        loaded = false
+                        attempt += 1
+                    }
+                }
+            } else if shown.isEmpty {
+                ContentUnavailableView("no_movies", systemImage: "film")
             } else {
                 ScrollView {
                     PagedGrid(itemCount: shown.count) { index in
@@ -673,9 +936,18 @@ private struct MovieCategoryView: View {
                             openedMovie = movie
                         } label: {
                             PosterCard(title: movie.name, posterURL: movie.posterURL,
-                                       systemImage: "film")
+                                       systemImage: "film",
+                                       isWatched: library.isWatched(movie.id))
                         }
                         .buttonStyle(.plain)
+                        .modifier(MovieContextMenu(
+                            movie: movie, library: library,
+                            onPlay: { engine in
+                                library.markWatched(movie.asChannel)
+                                playEngine = engine
+                                playing = movie.asChannel
+                            },
+                            onOpen: { openedMovie = movie }))
                     }
                     .padding(.vertical, 18)
                 }
@@ -686,8 +958,17 @@ private struct MovieCategoryView: View {
         .navigationDestination(item: $openedMovie) { movie in
             MovieDetailView(movie: movie, library: library)
         }
-        .task {
-            movies = await library.loadMovies(category: category)
+        .fullScreenCover(item: $playing) { channel in
+            PlayerScreen(channel: channel, channels: [channel], library: library,
+                         engineOverride: playEngine)
+        }
+        .task(id: attempt) {
+            if let result = await library.loadMoviesResult(category: category) {
+                movies = result
+                failed = false
+            } else if !Task.isCancelled {
+                failed = true
+            }
             loaded = true
         }
     }
@@ -706,7 +987,22 @@ struct SeriesView: View {
     @State private var searchingAll = false
     @State private var openedSeries: SeriesItem?
     @State private var playing: Channel?
+    @State private var playEngine: PlayerEngineKind?
     @State private var showAllCategories = false
+
+    /// تشغيل مسلسل من قائمته السياقية يبدأ من أول حلقة.
+    private func play(_ series: SeriesItem, engine: PlayerEngineKind?) {
+        Task {
+            let detail = await library.loadSeriesDetail(for: series)
+            if let episode = detail.seasons.first?.episodes.first {
+                library.markWatched(episode.asChannel)
+                playEngine = engine
+                playing = episode.asChannel
+            } else {
+                openedSeries = series
+            }
+        }
+    }
 
     private var visibleCategories: [MediaCategory] {
         categories.filter { !library.isCategoryHidden($0.name) }
@@ -771,6 +1067,8 @@ struct SeriesView: View {
                                 rows[category.id] = items
                             } onOpen: { item in
                                 openedSeries = item
+                            } onPlay: { item, engine in
+                                play(item, engine: engine)
                             }
                         }
                     }
@@ -792,13 +1090,16 @@ struct SeriesView: View {
         }
         .task {
             categories = await library.loadSeriesCategories()
-            for category in visibleCategories.prefix(3) where rows[category.id] == nil {
-                rows[category.id] = await library.loadSeries(category: category)
-            }
             loaded = true
+            for category in visibleCategories.prefix(3) where rows[category.id] == nil {
+                if let items = await library.loadSeriesResult(category: category) {
+                    rows[category.id] = items
+                }
+            }
         }
         .fullScreenCover(item: $playing) { channel in
-            PlayerScreen(channel: channel, channels: [channel], library: library)
+            PlayerScreen(channel: channel, channels: [channel], library: library,
+                         engineOverride: playEngine)
         }
     }
 
@@ -839,9 +1140,14 @@ struct SeriesView: View {
                         openedSeries = item
                     } label: {
                         PosterCard(title: item.name, posterURL: item.posterURL,
-                                   systemImage: "rectangle.stack")
+                                   systemImage: "rectangle.stack",
+                                   isWatched: library.isWatched(item.id))
                     }
                     .buttonStyle(.plain)
+                    .modifier(SeriesContextMenu(
+                        series: item, library: library,
+                        onPlay: { play(item, engine: $0) },
+                        onOpen: { openedSeries = item }))
                 }
             }
             .padding(.vertical, 18)
@@ -850,17 +1156,24 @@ struct SeriesView: View {
 }
 
 /// صف فئة مسلسلات مختصر يُجلب عند ظهوره أول مرة فقط.
+/// أثناء الجلب: مؤشر تحميل بلا عدّاد؛ الفراغ لا يظهر إلا بعد جلب ناجح فارغ،
+/// والفشل يعرض إعادة محاولة بدل رسالة «لا مسلسلات» الكاذبة.
 private struct SeriesCategoryRow: View {
     let category: MediaCategory
     @ObservedObject var library: LibraryViewModel
     let initial: [SeriesItem]?
     let onLoaded: ([SeriesItem]) -> Void
     let onOpen: (SeriesItem) -> Void
+    let onPlay: (SeriesItem, PlayerEngineKind?) -> Void
     @State private var items: [SeriesItem]?
+    @State private var failed = false
+    @State private var attempt = 0
 
     private var visible: [SeriesItem] {
         (items ?? initial ?? []).filter { !library.isItemHidden($0.id) }
     }
+
+    private var isLoading: Bool { items == nil && initial == nil && !failed }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -868,13 +1181,30 @@ private struct SeriesCategoryRow: View {
                 SeriesCategoryView(category: category, library: library)
             } label: {
                 CategoryRowHeader(name: category.name,
-                                  count: items?.count ?? initial?.count)
+                                  count: isLoading || failed
+                                    ? nil : (items?.count ?? initial?.count))
                     .foregroundStyle(.primary)
             }
             .buttonStyle(.plain)
 
-            if items == nil && initial == nil {
-                ProgressView().padding(.horizontal)
+            if isLoading {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text("loading").font(.subheadline).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal)
+                .frame(height: 60, alignment: .leading)
+            } else if failed {
+                HStack(spacing: 12) {
+                    Text("load_failed").font(.subheadline).foregroundStyle(.secondary)
+                    Button("retry") {
+                        failed = false
+                        attempt += 1
+                    }
+                    .font(.subheadline.weight(.semibold))
+                }
+                .padding(.horizontal)
+                .frame(height: 60, alignment: .leading)
             } else if visible.isEmpty {
                 Text("no_series").font(.subheadline).foregroundStyle(.secondary)
                     .padding(.horizontal)
@@ -886,20 +1216,28 @@ private struct SeriesCategoryRow: View {
                                 onOpen(item)
                             } label: {
                                 PosterCard(title: item.name, posterURL: item.posterURL,
-                                           systemImage: "rectangle.stack")
+                                           systemImage: "rectangle.stack",
+                                           isWatched: library.isWatched(item.id))
                             }
                             .buttonStyle(.plain)
+                            .modifier(SeriesContextMenu(
+                                series: item, library: library,
+                                onPlay: { onPlay(item, $0) },
+                                onOpen: { onOpen(item) }))
                         }
                     }
                     .padding(.horizontal)
                 }
             }
         }
-        .task(id: category.id) {
+        .task(id: "\(category.id)-\(attempt)") {
             guard items == nil, initial == nil else { return }
-            let loaded = await library.loadSeries(category: category)
-            items = loaded
-            onLoaded(loaded)
+            if let loaded = await library.loadSeriesResult(category: category) {
+                items = loaded
+                onLoaded(loaded)
+            } else if !Task.isCancelled {
+                failed = true
+            }
         }
     }
 }
@@ -910,8 +1248,25 @@ private struct SeriesCategoryView: View {
     @ObservedObject var library: LibraryViewModel
     @State private var series: [SeriesItem] = []
     @State private var loaded = false
+    @State private var failed = false
+    @State private var attempt = 0
     @State private var query = ""
     @State private var openedSeries: SeriesItem?
+    @State private var playing: Channel?
+    @State private var playEngine: PlayerEngineKind?
+
+    private func play(_ item: SeriesItem, engine: PlayerEngineKind?) {
+        Task {
+            let detail = await library.loadSeriesDetail(for: item)
+            if let episode = detail.seasons.first?.episodes.first {
+                library.markWatched(episode.asChannel)
+                playEngine = engine
+                playing = episode.asChannel
+            } else {
+                openedSeries = item
+            }
+        }
+    }
 
     private var shown: [SeriesItem] {
         series.filter {
@@ -924,6 +1279,18 @@ private struct SeriesCategoryView: View {
         Group {
             if !loaded {
                 ProgressView().controlSize(.large)
+            } else if failed {
+                ContentUnavailableView {
+                    Label("load_failed", systemImage: "wifi.exclamationmark")
+                } actions: {
+                    Button("retry") {
+                        failed = false
+                        loaded = false
+                        attempt += 1
+                    }
+                }
+            } else if shown.isEmpty {
+                ContentUnavailableView("no_series", systemImage: "rectangle.stack")
             } else {
                 ScrollView {
                     PagedGrid(itemCount: shown.count) { index in
@@ -932,9 +1299,14 @@ private struct SeriesCategoryView: View {
                             openedSeries = item
                         } label: {
                             PosterCard(title: item.name, posterURL: item.posterURL,
-                                       systemImage: "rectangle.stack")
+                                       systemImage: "rectangle.stack",
+                                       isWatched: library.isWatched(item.id))
                         }
                         .buttonStyle(.plain)
+                        .modifier(SeriesContextMenu(
+                            series: item, library: library,
+                            onPlay: { play(item, engine: $0) },
+                            onOpen: { openedSeries = item }))
                     }
                     .padding(.vertical, 18)
                 }
@@ -945,8 +1317,17 @@ private struct SeriesCategoryView: View {
         .navigationDestination(item: $openedSeries) { item in
             SeriesDetailView(series: item, library: library)
         }
-        .task {
-            series = await library.loadSeries(category: category)
+        .fullScreenCover(item: $playing) { channel in
+            PlayerScreen(channel: channel, channels: [channel], library: library,
+                         engineOverride: playEngine)
+        }
+        .task(id: attempt) {
+            if let result = await library.loadSeriesResult(category: category) {
+                series = result
+                failed = false
+            } else if !Task.isCancelled {
+                failed = true
+            }
             loaded = true
         }
     }
@@ -1057,6 +1438,8 @@ private struct DetailActions: View {
     let categoryName: String?
     let isCategoryLocked: Bool
     let onPlay: () -> Void
+    var streamURL: URL?
+    var onPlayWith: ((PlayerEngineKind?) -> Void)?
     let onToggleFavorite: () -> Void
     let onToggleHidden: () -> Void
     let onToggleCategoryLock: () -> Void
@@ -1083,6 +1466,9 @@ private struct DetailActions: View {
             .buttonStyle(.plain)
 
             Menu {
+                if let onPlayWith {
+                    playWithMenu(streamURL: streamURL, onPlay: onPlayWith)
+                }
                 Button(action: onToggleFavorite) {
                     Label(isFavorite ? "remove_favorite" : "add_favorite",
                           systemImage: isFavorite ? "heart.slash" : "heart")
@@ -1116,6 +1502,7 @@ private struct MovieDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var details: XtreamMediaInfo?
     @State private var playing: Channel?
+    @State private var playEngine: PlayerEngineKind?
 
     var body: some View {
         ScrollView {
@@ -1142,6 +1529,13 @@ private struct MovieDetailView: View {
                     isCategoryLocked: library.isCategoryLocked(movie.categoryName),
                     onPlay: {
                         library.markWatched(movie.asChannel)
+                        playEngine = nil
+                        playing = movie.asChannel
+                    },
+                    streamURL: movie.streamURL,
+                    onPlayWith: { engine in
+                        library.markWatched(movie.asChannel)
+                        playEngine = engine
                         playing = movie.asChannel
                     },
                     onToggleFavorite: { library.toggleItemFavorite(movie.id) },
@@ -1163,7 +1557,8 @@ private struct MovieDetailView: View {
             details = await library.loadMovieDetails(for: movie)
         }
         .fullScreenCover(item: $playing) { channel in
-            PlayerScreen(channel: channel, channels: [channel], library: library)
+            PlayerScreen(channel: channel, channels: [channel], library: library,
+                         engineOverride: playEngine)
         }
     }
 }
@@ -1213,6 +1608,7 @@ private struct SeriesDetailView: View {
     @State private var seasons: [(season: Int, episodes: [EpisodeItem])] = []
     @State private var loaded = false
     @State private var playing: Channel?
+    @State private var playEngine: PlayerEngineKind?
     @AppStorage("episodeCardLayout") private var episodeCardLayout = "vertical"
 
     private var horizontal: Bool { episodeCardLayout == "horizontal" }
@@ -1265,6 +1661,15 @@ private struct SeriesDetailView: View {
                     onPlay: {
                         if let episode = firstEpisode {
                             library.markWatched(episode.asChannel)
+                            playEngine = nil
+                            playing = episode.asChannel
+                        }
+                    },
+                    streamURL: firstEpisode?.streamURL,
+                    onPlayWith: { engine in
+                        if let episode = firstEpisode {
+                            library.markWatched(episode.asChannel)
+                            playEngine = engine
                             playing = episode.asChannel
                         }
                     },
@@ -1326,13 +1731,15 @@ private struct SeriesDetailView: View {
             loaded = true
         }
         .fullScreenCover(item: $playing) { channel in
-            PlayerScreen(channel: channel, channels: [channel], library: library)
+            PlayerScreen(channel: channel, channels: [channel], library: library,
+                         engineOverride: playEngine)
         }
     }
 
     private func episodeButton(_ episode: EpisodeItem) -> some View {
         Button {
             library.markWatched(episode.asChannel)
+            playEngine = nil
             playing = episode.asChannel
         } label: {
             EpisodeCard(episode: episode)
@@ -1350,7 +1757,19 @@ private struct SeriesDetailView: View {
 struct SportsView: View {
     @ObservedObject var library: LibraryViewModel
     @State private var playing: Channel?
+    @State private var playEngine: PlayerEngineKind?
     @State private var pendingLocked: Channel?
+
+    private func play(_ channel: Channel, engine: PlayerEngineKind?) {
+        if library.isCategoryLocked(channel.groupTitle), ParentalLock.isPINSet {
+            playEngine = engine
+            pendingLocked = channel
+        } else {
+            library.markWatched(channel)
+            playEngine = engine
+            playing = channel
+        }
+    }
 
     var body: some View {
         Group {
@@ -1363,13 +1782,7 @@ struct SportsView: View {
                         Section(group.category) {
                             ForEach(group.channels) { channel in
                                 Button {
-                                    if library.isCategoryLocked(channel.groupTitle),
-                                       ParentalLock.isPINSet {
-                                        pendingLocked = channel
-                                    } else {
-                                        library.markWatched(channel)
-                                        playing = channel
-                                    }
+                                    play(channel, engine: nil)
                                 } label: {
                                     HStack(spacing: 12) {
                                         CachedImage(url: channel.logoURL, targetWidth: 120,
@@ -1386,6 +1799,9 @@ struct SportsView: View {
                                     }
                                 }
                                 .modifier(FavoriteSwipe(library: library, channel: channel))
+                                .modifier(ChannelContextMenu(
+                                    channel: channel, library: library,
+                                    onPlay: { play(channel, engine: $0) }))
                             }
                         }
                     }
@@ -1393,7 +1809,8 @@ struct SportsView: View {
             }
         }
         .fullScreenCover(item: $playing) { channel in
-            PlayerScreen(channel: channel, channels: library.sportsChannels, library: library)
+            PlayerScreen(channel: channel, channels: library.sportsChannels,
+                         library: library, engineOverride: playEngine)
         }
         .sheet(item: $pendingLocked) { channel in
             PINPromptView {

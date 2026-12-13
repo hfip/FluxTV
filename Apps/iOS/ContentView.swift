@@ -98,6 +98,7 @@ private struct LiveHomeView: View {
     @Binding var showingAddSource: Bool
     @State private var query = ""
     @State private var playing: Channel?
+    @State private var playEngine: PlayerEngineKind?
     @State private var pendingLocked: Channel?
     @State private var categories: [(name: String, count: Int)] = []
 
@@ -152,7 +153,7 @@ private struct LiveHomeView: View {
                                 LazyHStack(spacing: 14) {
                                     ForEach(recent) { item in
                                         Button {
-                                            play(item.asChannel)
+                                            play(item.asChannel, engine: nil)
                                         } label: {
                                             HStack(spacing: 12) {
                                                 CachedImage(url: item.posterURL,
@@ -246,7 +247,7 @@ private struct LiveHomeView: View {
             }
             .fullScreenCover(item: $playing) { channel in
                 PlayerScreen(channel: channel, channels: library.visibleChannels,
-                             library: library)
+                             library: library, engineOverride: playEngine)
             }
             .sheet(item: $pendingLocked) { channel in
                 PINPromptView {
@@ -281,7 +282,8 @@ private struct LiveHomeView: View {
         .contentShape(Rectangle())
     }
 
-    private func play(_ channel: Channel) {
+    private func play(_ channel: Channel, engine: PlayerEngineKind?) {
+        playEngine = engine
         if library.isCategoryLocked(channel.groupTitle), ParentalLock.isPINSet {
             pendingLocked = channel
         } else {
@@ -299,6 +301,7 @@ private struct ChannelCategoryView: View {
     @ObservedObject var library: LibraryViewModel
     @State private var query = ""
     @State private var playing: Channel?
+    @State private var playEngine: PlayerEngineKind?
     @State private var pendingLocked: Channel?
 
     var body: some View {
@@ -310,7 +313,8 @@ private struct ChannelCategoryView: View {
         .navigationTitle(title.map { Text($0) } ?? Text(titleKey ?? "tab_live"))
         .searchable(text: $query, prompt: Text("search_channels"))
         .fullScreenCover(item: $playing) { channel in
-            PlayerScreen(channel: channel, channels: channels, library: library)
+            PlayerScreen(channel: channel, channels: channels, library: library,
+                         engineOverride: playEngine)
         }
         .sheet(item: $pendingLocked) { channel in
             PINPromptView {
@@ -321,7 +325,8 @@ private struct ChannelCategoryView: View {
         }
     }
 
-    private func play(_ channel: Channel) {
+    private func play(_ channel: Channel, engine: PlayerEngineKind?) {
+        playEngine = engine
         if library.isCategoryLocked(channel.groupTitle), ParentalLock.isPINSet {
             pendingLocked = channel
         } else {
@@ -335,7 +340,7 @@ private struct ChannelCategoryView: View {
 private struct ChannelPagedList: View {
     let channels: [Channel]
     @ObservedObject var library: LibraryViewModel
-    let onPlay: (Channel) -> Void
+    let onPlay: (Channel, PlayerEngineKind?) -> Void
     @State private var displayCount = 100
 
     var body: some View {
@@ -343,7 +348,7 @@ private struct ChannelPagedList: View {
             ForEach(Array(channels.prefix(displayCount).enumerated()),
                     id: \.element.id) { pair in
                 Button {
-                    onPlay(pair.element)
+                    onPlay(pair.element, nil)
                 } label: {
                     ChannelRow(channel: pair.element,
                                isFavorite: library.isFavorite(pair.element))
@@ -351,15 +356,9 @@ private struct ChannelPagedList: View {
                         .padding(.vertical, 8)
                 }
                 .buttonStyle(.plain)
-                .contextMenu {
-                    Button {
-                        library.toggleFavorite(pair.element)
-                    } label: {
-                        Label("tab_favorites",
-                              systemImage: library.isFavorite(pair.element)
-                                ? "star.slash" : "star")
-                    }
-                }
+                .modifier(ChannelContextMenu(
+                    channel: pair.element, library: library,
+                    onPlay: { onPlay(pair.element, $0) }))
                 .onAppear {
                     if pair.offset >= displayCount - 20, displayCount < channels.count {
                         displayCount += 100
@@ -374,6 +373,7 @@ private struct ChannelPagedList: View {
 private struct FavoritesView: View {
     @ObservedObject var library: LibraryViewModel
     @State private var playing: Channel?
+    @State private var playEngine: PlayerEngineKind?
 
     var body: some View {
         Group {
@@ -383,10 +383,18 @@ private struct FavoritesView: View {
                 List(library.favoriteChannels) { channel in
                     Button {
                         library.markWatched(channel)
+                        playEngine = nil
                         playing = channel
                     } label: {
                         ChannelRow(channel: channel, isFavorite: true)
                     }
+                    .modifier(ChannelContextMenu(
+                        channel: channel, library: library,
+                        onPlay: { engine in
+                            library.markWatched(channel)
+                            playEngine = engine
+                            playing = channel
+                        }))
                     .swipeActions {
                         Button(role: .destructive) {
                             library.toggleFavorite(channel)
@@ -400,7 +408,7 @@ private struct FavoritesView: View {
         .navigationTitle("tab_favorites")
         .fullScreenCover(item: $playing) { channel in
             PlayerScreen(channel: channel, channels: library.favoriteChannels,
-                         library: library)
+                         library: library, engineOverride: playEngine)
         }
     }
 }
@@ -511,6 +519,7 @@ private struct ProfileView: View {
     @State private var cacheBytes: Int64 = 0
     @AppStorage("appearance") private var appearance = "dark"
     @AppStorage("episodeCardLayout") private var episodeCardLayout = "vertical"
+    @AppStorage("playerEngine") private var playerEngine = "vlc"
 
     var body: some View {
         NavigationStack {
@@ -611,6 +620,16 @@ private struct ProfileView: View {
                     }
                 }
 
+                Section("player_engine") {
+                    Picker("player_engine", selection: $playerEngine) {
+                        ForEach(PlayerEngineKind.allCases) { kind in
+                            Text(kind.displayName).tag(kind.rawValue)
+                        }
+                    }
+                    Text("player_engine_note")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
                 Section("episode_layout") {
                     Picker("episode_layout", selection: $episodeCardLayout) {
                         Text("episode_layout_vertical").tag("vertical")
@@ -659,7 +678,7 @@ private struct ProfileView: View {
 
                 Section {
                     LabeledContent("settings_version", value: FluxCoreInfo.version)
-                    LabeledContent("settings_platform", value: "iOS 17+")
+                    LabeledContent("settings_platform", value: "iOS 17.4+")
                 }
             }
             .navigationTitle("tab_profile")

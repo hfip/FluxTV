@@ -17,6 +17,13 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine {
     }
     var onStateChange: ((PlaybackState) -> Void)?
     var onTimeChange: ((TimeInterval, TimeInterval) -> Void)?
+    var onInfoChange: (() -> Void)?
+
+    /// شارة الدقة من حجم الفيديو الفعلي إن عرفه VLCKit.
+    var streamBadges: [String] {
+        let height = Int(player.videoSize.height.rounded())
+        return height > 0 ? ["\(height)p"] : []
+    }
 
     private let player = VLCMediaPlayer()
     private var timer: Timer?
@@ -102,6 +109,7 @@ final class VLCPlaybackEngine: NSObject, PlaybackEngine {
     }
 
     func selectSubtitleTrack(id: Int) {
+        // -1 يعني إيقاف الترجمة في VLCKit
         player.currentVideoSubTitleIndex = Int32(id)
     }
 
