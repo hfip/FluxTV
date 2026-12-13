@@ -18,12 +18,12 @@ fi
 
 echo "==> فك أيقونات Klash إلى كتالوجات الأصول"
 TV="Apps/tvOS/Resources/Assets.xcassets/App Icon & Top Shelf Image.brandassets"
-base64 -d Assets/icon-ios.b64 > "Apps/iOS/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
-base64 -d Assets/icon-tvos-back.b64 > "$TV/App Icon.imagestack/Back.imagestacklayer/Content.imageset/layer.png"
-base64 -d Assets/icon-tvos-clear.b64 > "$TV/App Icon.imagestack/Middle.imagestacklayer/Content.imageset/layer.png"
-base64 -d Assets/icon-tvos-clear.b64 > "$TV/App Icon.imagestack/Front.imagestacklayer/Content.imageset/layer.png"
-base64 -d Assets/topshelf.b64 > "$TV/Top Shelf Image.imageset/topshelf.png"
-base64 -d Assets/topshelf-wide.b64 > "$TV/Top Shelf Image Wide.imageset/topshelf.png"
+openssl base64 -d -in Assets/icon-ios.b64 -out "Apps/iOS/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+openssl base64 -d -in Assets/icon-tvos-back.b64 -out "$TV/App Icon.imagestack/Back.imagestacklayer/Content.imageset/layer.png"
+openssl base64 -d -in Assets/icon-tvos-clear.b64 -out "$TV/App Icon.imagestack/Middle.imagestacklayer/Content.imageset/layer.png"
+openssl base64 -d -in Assets/icon-tvos-clear.b64 -out "$TV/App Icon.imagestack/Front.imagestacklayer/Content.imageset/layer.png"
+openssl base64 -d -in Assets/topshelf.b64 -out "$TV/Top Shelf Image.imageset/topshelf.png"
+openssl base64 -d -in Assets/topshelf-wide.b64 -out "$TV/Top Shelf Image Wide.imageset/topshelf.png"
 
 echo "==> توليد FluxTV.xcodeproj من project.yml"
 xcodegen generate --spec project.yml
