@@ -153,40 +153,87 @@ private struct PlayerContentView: View {
         #endif
     }
 
+    /// زر دائري زجاجي على طراز المشغّلات السينمائية.
+    private func glassButton(_ systemImage: String, size: CGFloat = 46,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay { Circle().stroke(Color.white.opacity(0.18), lineWidth: 1) }
+        }
+        .buttonStyle(.plain)
+    }
+
     private var controlsOverlay: some View {
-        VStack {
-            HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
+        VStack(spacing: 0) {
+            // الشريط العلوي: إغلاق ومسارات وسرعة ونسبة عرض
+            HStack(spacing: 14) {
+                glassButton("xmark") { onClose() }
+                    .accessibilityLabel(Text("close"))
+                Spacer()
+                if viewModel.channel.supportsServerCatchup {
+                    Label("archive_badge", systemImage: "clock.arrow.circlepath")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.cyan)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+                tracksMenu
+                rateMenu
+                glassButton(aspectFill ? "rectangle.arrowtriangle.2.inward"
+                                       : "rectangle.arrowtriangle.2.outward") {
+                    aspectFill.toggle()
+                    viewModel.engine.setAspectFill(aspectFill)
+                }
+                .accessibilityLabel(Text("aspect_fill"))
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 18)
+
+            Spacer()
+
+            // أزرار مركزية دائرية: رجوع 10، تشغيل/إيقاف كبير، تقديم 10
+            HStack(spacing: 42) {
+                glassButton("gobackward.10", size: 66) { viewModel.seek(by: -10) }
+                Button {
+                    viewModel.togglePlayPause()
+                } label: {
+                    Image(systemName: viewModel.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 40, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 96, height: 96)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay { Circle().stroke(Color.white.opacity(0.25), lineWidth: 1) }
+                }
+                .buttonStyle(.plain)
+                glassButton("goforward.10", size: 66) { viewModel.seek(by: 10) }
+            }
+            .environment(\.layoutDirection, .leftToRight)
+
+            Spacer()
+
+            // الأسفل: العنوان وشريط تقدم كبسولة ووظائف البث
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(viewModel.channel.name)
                         .font(.title2.weight(.bold))
                         .lineLimit(1)
                         .foregroundStyle(.white)
                     if let now = nowNext.now {
-                        Text(now.title).foregroundStyle(.white.opacity(0.85))
+                        Text(now.title).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
                     }
                     if let next = nowNext.next {
-                        Text(next.title).font(.callout).foregroundStyle(.white.opacity(0.6))
+                        Text(next.title).font(.callout)
+                            .foregroundStyle(.white.opacity(0.6)).lineLimit(1)
                     }
                 }
-                Spacer()
-                if viewModel.channel.supportsServerCatchup {
-                    Label("archive_badge", systemImage: "clock.arrow.circlepath")
-                        .foregroundStyle(.cyan)
-                }
-                Button {
-                    onClose()
-                } label: {
-                    Image(systemName: "xmark.circle.fill").font(.title2)
-                }
-                .accessibilityLabel(Text("close"))
-            }
-            .padding()
 
-            Spacer()
-
-            VStack(spacing: 14) {
                 if viewModel.duration > 0, viewModel.mode != .live {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 14) {
                         Text(Self.timeText(scrubValue ?? viewModel.currentTime))
                             .font(.callout.monospacedDigit()).foregroundStyle(.white)
                         #if os(iOS)
@@ -203,36 +250,20 @@ private struct PlayerContentView: View {
                                 }
                             }
                         )
+                        .tint(.orange)
                         #else
                         ProgressView(value: min(1, max(0, viewModel.currentTime / max(1, viewModel.duration))))
-                            .tint(.cyan)
+                            .tint(.orange)
                         #endif
-                        Text(Self.timeText(viewModel.duration))
+                        Text("-\(Self.timeText(max(0, viewModel.duration - (scrubValue ?? viewModel.currentTime))))")
                             .font(.callout.monospacedDigit()).foregroundStyle(.white)
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                    .background(.ultraThinMaterial, in: Capsule())
                 }
 
-                HStack(spacing: 34) {
-                    Button { viewModel.zapPrevious() } label: {
-                        Image(systemName: "backward.end.fill")
-                    }
-                    Button { viewModel.seek(by: -30) } label: {
-                        Image(systemName: "gobackward.30")
-                    }
-                    Button { viewModel.togglePlayPause() } label: {
-                        Image(systemName: viewModel.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.largeTitle)
-                    }
-                    Button { viewModel.seek(by: 30) } label: {
-                        Image(systemName: "goforward.30")
-                    }
-                    Button { viewModel.zapNext() } label: {
-                        Image(systemName: "forward.end.fill")
-                    }
-                }
-                .environment(\.layoutDirection, .leftToRight)
-
-                HStack(spacing: 28) {
+                HStack(spacing: 22) {
                     Button {
                         viewModel.goLive()
                     } label: {
@@ -244,26 +275,27 @@ private struct PlayerContentView: View {
                                 .font(.callout.weight(.bold))
                         }
                     }
-                    .foregroundStyle(viewModel.isAtLiveEdge && viewModel.mode != .archive ? .red : .white)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(viewModel.isAtLiveEdge && viewModel.mode != .archive
+                                     ? .red : .white)
 
+                    glassButton("backward.end.fill", size: 44) { viewModel.zapPrevious() }
+                    glassButton("gobackward.30", size: 44) { viewModel.seek(by: -30) }
+                    glassButton("goforward.30", size: 44) { viewModel.seek(by: 30) }
+                    glassButton("forward.end.fill", size: 44) { viewModel.zapNext() }
                     timeshiftMenu
                     archiveMenu
-                    tracksMenu
-                    rateMenu
-                    Button {
-                        aspectFill.toggle()
-                        viewModel.engine.setAspectFill(aspectFill)
-                    } label: {
-                        Image(systemName: aspectFill ? "rectangle.arrowtriangle.2.inward" : "rectangle.arrowtriangle.2.outward")
-                    }
-                    .accessibilityLabel(Text("aspect_fill"))
+                    Spacer()
                 }
                 .environment(\.layoutDirection, .leftToRight)
-                .font(.title3)
-                .foregroundStyle(.white)
             }
-            .padding()
-            .background(.black.opacity(0.45))
+            .padding(.horizontal, 22)
+            .padding(.bottom, 22)
+            .background(
+                LinearGradient(colors: [.clear, .black.opacity(0.55)],
+                               startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+            )
         }
     }
 
@@ -285,6 +317,10 @@ private struct PlayerContentView: View {
             }
         } label: {
             Image(systemName: "clock.arrow.circlepath")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(.ultraThinMaterial, in: Circle())
         }
     }
 
@@ -308,6 +344,10 @@ private struct PlayerContentView: View {
                 Button("-120") { viewModel.playArchive(minutesAgo: 120) }
             } label: {
                 Image(systemName: "archivebox.fill")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(.ultraThinMaterial, in: Circle())
             }
         }
     }
@@ -329,6 +369,10 @@ private struct PlayerContentView: View {
             }
         } label: {
             Image(systemName: "captions.bubble.fill")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 46, height: 46)
+                .background(.ultraThinMaterial, in: Circle())
         }
     }
 
@@ -339,6 +383,10 @@ private struct PlayerContentView: View {
             }
         } label: {
             Image(systemName: "gauge.with.needle.fill")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 46, height: 46)
+                .background(.ultraThinMaterial, in: Circle())
         }
     }
 

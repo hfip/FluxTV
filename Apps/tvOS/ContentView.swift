@@ -3,7 +3,7 @@ import FluxCore
 import SwiftUI
 
 private enum Section: String, CaseIterable, Identifiable {
-    case home, live, movies, series, guide, favorites, setup, settings
+    case home, live, movies, series, sports, guide, favorites, setup, settings
     var id: String { rawValue }
 
     var titleKey: LocalizedStringKey {
@@ -12,6 +12,7 @@ private enum Section: String, CaseIterable, Identifiable {
         case .live: return "tab_live"
         case .movies: return "tab_movies"
         case .series: return "tab_series"
+        case .sports: return "tab_sports"
         case .guide: return "tab_guide"
         case .favorites: return "tab_favorites"
         case .setup: return "tab_setup"
@@ -25,6 +26,7 @@ private enum Section: String, CaseIterable, Identifiable {
         case .live: return "tv.fill"
         case .movies: return "film.fill"
         case .series: return "rectangle.stack.fill"
+        case .sports: return "sportscourt.fill"
         case .guide: return "list.bullet.rectangle"
         case .favorites: return "star.fill"
         case .setup: return "qrcode"
@@ -41,7 +43,7 @@ struct ContentView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 28) {
-                Text("FluxTV")
+                Text("Klash")
                     .font(.system(size: 54, weight: .bold, design: .rounded))
                     .padding(.bottom, 24)
                 ForEach(Section.allCases) { section in
@@ -75,7 +77,7 @@ struct ContentView: View {
                 case .home:
                     HomePane(library: library)
                 case .live:
-                    ChannelListPane(library: library, channels: library.allChannels, titleKey: "tab_live")
+                    ChannelListPane(library: library, channels: library.visibleChannels, titleKey: "tab_live")
                 case .movies:
                     NavigationStack {
                         MoviesView(library: library)
@@ -85,6 +87,11 @@ struct ContentView: View {
                     NavigationStack {
                         SeriesView(library: library)
                             .navigationTitle("tab_series")
+                    }
+                case .sports:
+                    NavigationStack {
+                        SportsView(library: library)
+                            .navigationTitle("tab_sports")
                     }
                 case .guide:
                     NavigationStack {

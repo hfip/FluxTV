@@ -75,6 +75,8 @@ public struct XtreamVODStream: Identifiable, Codable, Hashable, Sendable {
     public var categoryID: String?
     public var containerExtension: String?
     public var rating: String?
+    /// وقت الإضافة إلى مكتبة الخادم (ثوانٍ منذ 1970) إن أرسله الخادم.
+    public var added: String?
 
     enum CodingKeys: String, CodingKey {
         case streamID = "stream_id"
@@ -83,6 +85,7 @@ public struct XtreamVODStream: Identifiable, Codable, Hashable, Sendable {
         case categoryID = "category_id"
         case containerExtension = "container_extension"
         case rating
+        case added
     }
 
     public init(from decoder: Decoder) throws {
@@ -93,6 +96,7 @@ public struct XtreamVODStream: Identifiable, Codable, Hashable, Sendable {
         categoryID = try? container.decodeFlexibleString(forKey: .categoryID)
         containerExtension = try container.decodeIfPresent(String.self, forKey: .containerExtension)
         rating = try? container.decodeFlexibleString(forKey: .rating)
+        added = try? container.decodeFlexibleString(forKey: .added)
     }
 }
 
@@ -104,6 +108,7 @@ public struct XtreamSeries: Identifiable, Codable, Hashable, Sendable {
     public var categoryID: String?
     public var plot: String?
     public var rating: String?
+    public var releaseDate: String?
 
     enum CodingKeys: String, CodingKey {
         case seriesID = "series_id"
@@ -112,6 +117,7 @@ public struct XtreamSeries: Identifiable, Codable, Hashable, Sendable {
         case categoryID = "category_id"
         case plot
         case rating
+        case releaseDate
     }
 
     public init(from decoder: Decoder) throws {
@@ -122,6 +128,7 @@ public struct XtreamSeries: Identifiable, Codable, Hashable, Sendable {
         categoryID = try? container.decodeFlexibleString(forKey: .categoryID)
         plot = try container.decodeIfPresent(String.self, forKey: .plot)
         rating = try? container.decodeFlexibleString(forKey: .rating)
+        releaseDate = try container.decodeIfPresent(String.self, forKey: .releaseDate)
     }
 }
 
@@ -168,6 +175,15 @@ public struct XtreamSeriesInfo: Decodable, Sendable {
             }) }
             .sorted { $0.season < $1.season }
     }
+}
+
+/// معلومات حساب Xtream لعرضها في الملف الشخصي.
+public struct XtreamAccountInfo: Hashable, Sendable {
+    public var username: String
+    public var status: String?
+    public var expiryDate: Date?
+    public var maxConnections: Int?
+    public var activeConnections: Int?
 }
 
 public enum XtreamError: LocalizedError {
@@ -225,7 +241,31 @@ public struct XtreamClient: Sendable {
     // MARK: التحقق والمحتوى
 
     private struct AuthResponse: Decodable {
-        struct UserInfo: Decodable { let auth: Int? }
+        struct UserInfo: Decodable {
+            let auth: Int?
+            let username: String?
+            let status: String?
+            let expDate: String?
+            let maxConnections: String?
+            let activeCons: String?
+
+            enum CodingKeys: String, CodingKey {
+                case auth, username, status
+                case expDate = "exp_date"
+                case maxConnections = "max_connections"
+                case activeCons = "active_cons"
+            }
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                auth = try? container.decodeFlexibleInt(forKey: .auth)
+                username = try? container.decodeFlexibleString(forKey: .username)
+                status = try? container.decodeFlexibleString(forKey: .status)
+                expDate = try? container.decodeFlexibleString(forKey: .expDate)
+                maxConnections = try? container.decodeFlexibleString(forKey: .maxConnections)
+                activeCons = try? container.decodeFlexibleString(forKey: .activeCons)
+            }
+        }
         let userInfo: UserInfo?
         enum CodingKeys: String, CodingKey { case userInfo = "user_info" }
     }
@@ -233,6 +273,20 @@ public struct XtreamClient: Sendable {
     public func authenticate() async throws {
         let response = try await fetch(AuthResponse.self, action: nil)
         guard response.userInfo?.auth == 1 else { throw XtreamError.authenticationFailed }
+    }
+
+    /// حالة الحساب وتاريخ انتهائه كما يرسلهما الخادم.
+    public func accountInfo() async throws -> XtreamAccountInfo {
+        let response = try await fetch(AuthResponse.self, action: nil)
+        guard let info = response.userInfo, info.auth == 1 else {
+            throw XtreamError.authenticationFailed
+        }
+        return XtreamAccountInfo(
+            username: info.username ?? credentials.username,
+            status: info.status,
+            expiryDate: info.expDate.flatMap { Double($0) }.map { Date(timeIntervalSince1970: $0) },
+            maxConnections: info.maxConnections.flatMap { Int($0) },
+            activeConnections: info.activeCons.flatMap { Int($0) })
     }
 
     public func liveCategories() async throws -> [XtreamCategory] {

@@ -45,7 +45,21 @@ public final class LibraryViewModel: ObservableObject {
         state.recentChannelIDs.removeAll { $0 == channel.id }
         state.recentChannelIDs.insert(channel.id, at: 0)
         state.recentChannelIDs = Array(state.recentChannelIDs.prefix(30))
+        state.recentItems.removeAll { $0.id == channel.id }
+        state.recentItems.insert(RecentItem(
+            id: channel.id, name: channel.name, groupTitle: channel.groupTitle,
+            posterURL: channel.logoURL, streamURL: channel.streamURL), at: 0)
+        state.recentItems = Array(state.recentItems.prefix(40))
         persist()
+    }
+
+    /// عناصر متابعة المشاهدة: أفلام أو حلقات أو قنوات بحسب الطلب.
+    public func recentItems(movies: Bool = false, episodes: Bool = false) -> [RecentItem] {
+        state.recentItems.filter { item in
+            if movies { return item.isMovie }
+            if episodes { return item.isEpisode }
+            return !item.isMovie && !item.isEpisode
+        }
     }
 
     public func removeSource(_ source: PlaylistSource) {

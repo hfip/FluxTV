@@ -2,14 +2,60 @@ import Foundation
 import Security
 
 /// حالة المكتبة المحفوظة محلياً: المصادر والقنوات والمفضلة وسجل المشاهدة.
+/// عنصر شاهده المستخدم مؤخراً (قناة أو فيلم أو حلقة) لقسم متابعة المشاهدة.
+public struct RecentItem: Identifiable, Codable, Hashable, Sendable {
+    public var id: String
+    public var name: String
+    public var groupTitle: String?
+    public var posterURL: URL?
+    public var streamURL: URL
+
+    public init(id: String, name: String, groupTitle: String? = nil,
+                posterURL: URL? = nil, streamURL: URL) {
+        self.id = id
+        self.name = name
+        self.groupTitle = groupTitle
+        self.posterURL = posterURL
+        self.streamURL = streamURL
+    }
+
+    /// نوع العنصر مستنتج من معرّفه: فيلم أو حلقة مسلسل أو قناة مباشرة.
+    public var isMovie: Bool { id.contains("/movie-") }
+    public var isEpisode: Bool { id.contains("/ep-") }
+
+    public var asChannel: Channel {
+        Channel(id: id, name: name, groupTitle: groupTitle,
+                logoURL: posterURL, streamURL: streamURL)
+    }
+}
+
 public struct LibraryState: Codable, Sendable {
     public var sources: [PlaylistSource] = []
     public var channelsBySource: [String: [Channel]] = [:]
     public var favoriteChannelIDs: Set<String> = []
     public var recentChannelIDs: [String] = []
     public var lockedGroupTitles: Set<String> = []
+    public var hiddenGroupTitles: Set<String> = []
+    public var recentItems: [RecentItem] = []
 
     public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case sources, channelsBySource, favoriteChannelIDs, recentChannelIDs
+        case lockedGroupTitles, hiddenGroupTitles, recentItems
+    }
+
+    /// فك مرن حتى لا تضيع مكتبة محفوظة بإصدار أقدم ينقصه حقل جديد.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sources = try container.decodeIfPresent([PlaylistSource].self, forKey: .sources) ?? []
+        channelsBySource = try container.decodeIfPresent([String: [Channel]].self, forKey: .channelsBySource) ?? [:]
+        favoriteChannelIDs = try container.decodeIfPresent(Set<String>.self, forKey: .favoriteChannelIDs) ?? []
+        recentChannelIDs = try container.decodeIfPresent([String].self, forKey: .recentChannelIDs) ?? []
+        lockedGroupTitles = try container.decodeIfPresent(Set<String>.self, forKey: .lockedGroupTitles) ?? []
+        hiddenGroupTitles = try container.decodeIfPresent(Set<String>.self, forKey: .hiddenGroupTitles) ?? []
+        recentItems = try container.decodeIfPresent([RecentItem].self, forKey: .recentItems) ?? []
+    }
 
     public var allChannels: [Channel] {
         sources.flatMap { channelsBySource[$0.id.uuidString] ?? [] }

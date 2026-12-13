@@ -7,6 +7,12 @@ public struct MovieItem: Identifiable, Hashable, Sendable {
     public var posterURL: URL?
     public var categoryName: String?
     public var streamURL: URL
+    /// تقييم الخادم كما هو (نص) إن أرسله، لا يُختلق.
+    public var rating: String?
+    /// وقت الإضافة إلى مكتبة الخادم إن أرسله.
+    public var addedDate: Date?
+
+    public var ratingValue: Double { Double(rating ?? "") ?? 0 }
 
     /// تحويله إلى Channel ليعمل في شاشة المشغّل الموحدة.
     public var asChannel: Channel {
@@ -24,6 +30,10 @@ public struct SeriesItem: Identifiable, Hashable, Sendable {
     public var posterURL: URL?
     public var categoryName: String?
     public var plot: String?
+    public var rating: String?
+    public var releaseYear: String?
+
+    public var ratingValue: Double { Double(rating ?? "") ?? 0 }
 }
 
 /// حلقة جاهزة للتشغيل.
@@ -62,7 +72,10 @@ public extension LibraryViewModel {
                         categoryName: stream.categoryID.flatMap { names[$0] },
                         streamURL: client.vodStreamURL(
                             streamID: stream.streamID,
-                            containerExtension: stream.containerExtension ?? "mp4"))
+                            containerExtension: stream.containerExtension ?? "mp4"),
+                        rating: stream.rating,
+                        addedDate: stream.added.flatMap { Double($0) }
+                            .map { Date(timeIntervalSince1970: $0) })
                 }
             } catch {
                 report(error)
@@ -93,7 +106,9 @@ public extension LibraryViewModel {
                         name: item.name,
                         posterURL: item.cover.flatMap(URL.init(string:)),
                         categoryName: item.categoryID.flatMap { names[$0] },
-                        plot: item.plot)
+                        plot: item.plot,
+                        rating: item.rating,
+                        releaseYear: item.releaseDate.map { String($0.prefix(4)) })
                 }
             } catch {
                 report(error)
@@ -152,5 +167,69 @@ public extension LibraryViewModel {
 
     var allCategories: [String] {
         Array(Set(allChannels.compactMap(\.groupTitle))).sorted()
+    }
+
+    // MARK: الفئات المخفية والرياضة
+
+    func isCategoryHidden(_ groupTitle: String?) -> Bool {
+        guard let groupTitle else { return false }
+        return state.hiddenGroupTitles.contains(groupTitle)
+    }
+
+    func toggleCategoryHidden(_ groupTitle: String) {
+        if state.hiddenGroupTitles.contains(groupTitle) {
+            state.hiddenGroupTitles.remove(groupTitle)
+        } else {
+            state.hiddenGroupTitles.insert(groupTitle)
+        }
+        store.save(state)
+    }
+
+    /// قنوات ظاهرة (ليست في فئة مخفية).
+    var visibleChannels: [Channel] {
+        allChannels.filter { !isCategoryHidden($0.groupTitle) }
+    }
+
+    /// قنوات رياضية من مكتبة المستخدم بكلمات مفتاحية في الاسم أو الفئة.
+    var sportsChannels: [Channel] {
+        let keywords = ["sport", "bein", "رياض", "كرة", "football", "soccer",
+                        "premier", "laliga", "champions", "nba", "tennis", "f1"]
+        return visibleChannels.filter { channel in
+            let haystack = (channel.name + " " + (channel.groupTitle ?? "")).lowercased()
+            return keywords.contains { haystack.contains($0) }
+        }
+    }
+
+    // MARK: الحساب والإحصاءات والتخزين
+
+    func accountInfo(for source: PlaylistSource) async -> XtreamAccountInfo? {
+        guard source.kind == .xtreamCodes,
+              let credentials = KeychainStore.credentials(for: source.id) else { return nil }
+        return try? await XtreamClient(credentials: credentials).accountInfo()
+    }
+
+    var cachedMoviesCount: Int { moviesCache?.count ?? 0 }
+    var cachedSeriesCount: Int { seriesCache?.count ?? 0 }
+
+    /// حجم الذاكرة المؤقتة (صور الشبكة وذاكرة Timeshift) بالبايت.
+    func cacheSizeBytes() -> Int64 {
+        var total = Int64(URLCache.shared.currentDiskUsage)
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        if let buffer = caches?.appendingPathComponent("TimeshiftBuffer"),
+           let enumerator = FileManager.default.enumerator(
+               at: buffer, includingPropertiesForKeys: [.fileSizeKey]) {
+            for case let file as URL in enumerator {
+                total += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+            }
+        }
+        return total
+    }
+
+    func clearCache() {
+        URLCache.shared.removeAllCachedResponses()
+        if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            try? FileManager.default.removeItem(
+                at: caches.appendingPathComponent("TimeshiftBuffer"))
+        }
     }
 }
