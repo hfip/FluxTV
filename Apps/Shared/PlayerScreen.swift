@@ -188,6 +188,7 @@ private struct PlayerContentView: View {
                     HStack(spacing: 12) {
                         Text(Self.timeText(scrubValue ?? viewModel.currentTime))
                             .font(.callout.monospacedDigit()).foregroundStyle(.white)
+                        #if os(iOS)
                         Slider(
                             value: Binding(
                                 get: { scrubValue ?? viewModel.currentTime },
@@ -201,6 +202,10 @@ private struct PlayerContentView: View {
                                 }
                             }
                         )
+                        #else
+                        ProgressView(value: min(1, max(0, viewModel.currentTime / max(1, viewModel.duration))))
+                            .tint(.cyan)
+                        #endif
                         Text(Self.timeText(viewModel.duration))
                             .font(.callout.monospacedDigit()).foregroundStyle(.white)
                     }
