@@ -37,12 +37,16 @@ public struct LibraryState: Codable, Sendable {
     public var lockedGroupTitles: Set<String> = []
     public var hiddenGroupTitles: Set<String> = []
     public var recentItems: [RecentItem] = []
+    /// أعمال (أفلام/مسلسلات) أخفاها المستخدم من قوائم التصفح.
+    public var hiddenItemIDs: Set<String> = []
+    /// أعمال مفضلة (أفلام/مسلسلات) بمعرّفاتها.
+    public var favoriteItemIDs: Set<String> = []
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case sources, channelsBySource, favoriteChannelIDs, recentChannelIDs
-        case lockedGroupTitles, hiddenGroupTitles, recentItems
+        case lockedGroupTitles, hiddenGroupTitles, recentItems, hiddenItemIDs, favoriteItemIDs
     }
 
     /// فك مرن حتى لا تضيع مكتبة محفوظة بإصدار أقدم ينقصه حقل جديد.
@@ -55,6 +59,8 @@ public struct LibraryState: Codable, Sendable {
         lockedGroupTitles = try container.decodeIfPresent(Set<String>.self, forKey: .lockedGroupTitles) ?? []
         hiddenGroupTitles = try container.decodeIfPresent(Set<String>.self, forKey: .hiddenGroupTitles) ?? []
         recentItems = try container.decodeIfPresent([RecentItem].self, forKey: .recentItems) ?? []
+        hiddenItemIDs = try container.decodeIfPresent(Set<String>.self, forKey: .hiddenItemIDs) ?? []
+        favoriteItemIDs = try container.decodeIfPresent(Set<String>.self, forKey: .favoriteItemIDs) ?? []
     }
 
     public var allChannels: [Channel] {

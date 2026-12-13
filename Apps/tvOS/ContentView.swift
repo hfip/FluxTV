@@ -138,55 +138,97 @@ private struct ChannelListPane: View {
     @ObservedObject var library: LibraryViewModel
     let channels: [Channel]
     let titleKey: LocalizedStringKey
+    @State private var selectedCategory: String?
+    @State private var displayCount = 60
     @State private var selected: Channel?
     @State private var playing: Channel?
     @State private var pendingLocked: Channel?
 
+    private var categories: [(name: String, count: Int)] {
+        channels.groupedByCategory().map { (name: $0.category, count: $0.channels.count) }
+    }
+
+    private var shownChannels: [Channel] {
+        guard let selectedCategory else { return channels }
+        return channels.filter { $0.groupTitle == selectedCategory }
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 60) {
-            VStack(alignment: .leading, spacing: 24) {
+            // قائمة الفئات بعدّادات، والنقر يعرض فئة واحدة فقط.
+            VStack(alignment: .leading, spacing: 20) {
                 Text(titleKey).font(.system(size: 56, weight: .bold, design: .rounded))
                 if channels.isEmpty {
                     Text("home_empty").font(.title3).foregroundStyle(.secondary)
                     Spacer()
                 } else {
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 16) {
-                            ForEach(channels.groupedByCategory(), id: \.category) { group in
-                                Text(group.category)
-                                    .font(.title3.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.top, 12)
-                                ForEach(group.channels) { channel in
-                                    Button {
-                                        selected = channel
-                                        library.markWatched(channel)
-                                    } label: {
-                                        HStack(spacing: 20) {
-                                            AsyncImage(url: channel.logoURL) { image in
-                                                image.resizable().scaledToFit()
-                                            } placeholder: {
-                                                Image(systemName: "tv")
-                                            }
-                                            .frame(width: 80, height: 56)
-                                            Text(channel.name).font(.title3)
-                                            Spacer()
-                                            if channel.supportsServerCatchup {
-                                                Label("archive_badge", systemImage: "clock.arrow.circlepath")
-                                                    .font(.callout)
-                                            }
-                                            if library.isFavorite(channel) {
-                                                Image(systemName: "star.fill").foregroundStyle(.yellow)
-                                            }
-                                        }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            Button {
+                                selectedCategory = nil
+                                displayCount = 60
+                            } label: {
+                                HStack {
+                                    Text("all_channels")
+                                    Spacer()
+                                    Text("\(channels.count)").foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            ForEach(categories, id: \.name) { category in
+                                Button {
+                                    selectedCategory = category.name
+                                    displayCount = 60
+                                } label: {
+                                    HStack {
+                                        Text(category.name).lineLimit(1)
+                                        Spacer()
+                                        Text("\(category.count)")
+                                            .foregroundStyle(.secondary)
                                     }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                             }
                         }
                         .padding(.vertical, 20)
                     }
                 }
+            }
+            .frame(width: 560, alignment: .leading)
+
+            // قنوات الفئة المختارة بعرض مقسّم.
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    ForEach(shownChannels.prefix(displayCount)) { channel in
+                        Button {
+                            selected = channel
+                            library.markWatched(channel)
+                        } label: {
+                            HStack(spacing: 20) {
+                                CachedImage(url: channel.logoURL, targetWidth: 180,
+                                            contentMode: .fit, systemImage: "tv")
+                                    .frame(width: 80, height: 56)
+                                    .clipped()
+                                Text(channel.name).font(.title3).lineLimit(1)
+                                Spacer()
+                                if channel.supportsServerCatchup {
+                                    Label("archive_badge",
+                                          systemImage: "clock.arrow.circlepath")
+                                        .font(.callout)
+                                }
+                                if library.isFavorite(channel) {
+                                    Image(systemName: "star.fill")
+                                        .foregroundStyle(.yellow)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    if displayCount < shownChannels.count {
+                        Button("show_all") { displayCount += 60 }
+                    }
+                }
+                .padding(.vertical, 20)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -202,7 +244,8 @@ private struct ChannelListPane: View {
                         Text("\(days)").font(.title3).foregroundStyle(.secondary)
                     }
                     Button {
-                        if library.isCategoryLocked(channel.groupTitle), ParentalLock.isPINSet {
+                        if library.isCategoryLocked(channel.groupTitle),
+                           ParentalLock.isPINSet {
                             pendingLocked = channel
                         } else {
                             playing = channel
@@ -216,7 +259,6 @@ private struct ChannelListPane: View {
                         Label("tab_favorites",
                               systemImage: library.isFavorite(channel) ? "star.fill" : "star")
                     }
-                    Text("playback_next_phase").font(.callout).foregroundStyle(.secondary)
                     Spacer()
                 }
                 .frame(width: 460, alignment: .leading)
@@ -225,7 +267,7 @@ private struct ChannelListPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(80)
         .fullScreenCover(item: $playing) { channel in
-            PlayerScreen(channel: channel, channels: channels, library: library)
+            PlayerScreen(channel: channel, channels: shownChannels, library: library)
         }
         .sheet(item: $pendingLocked) { channel in
             PINPromptView { playing = channel }

@@ -1,12 +1,13 @@
 import Foundation
 
 /// فيلم جاهز للعرض والتشغيل من أي مصدر Xtream.
-public struct MovieItem: Identifiable, Hashable, Sendable {
+public struct MovieItem: Identifiable, Codable, Hashable, Sendable {
     public var id: String
     public var sourceID: UUID
     public var streamID: Int
     public var name: String
     public var posterURL: URL?
+    public var categoryID: String?
     public var categoryName: String?
     public var streamURL: URL
     /// تقييم الخادم كما هو (نص) إن أرسله، لا يُختلق.
@@ -24,13 +25,14 @@ public struct MovieItem: Identifiable, Hashable, Sendable {
 }
 
 /// مسلسل جاهز للعرض، تُجلب حلقاته عند فتحه.
-public struct SeriesItem: Identifiable, Hashable, Sendable {
+public struct SeriesItem: Identifiable, Codable, Hashable, Sendable {
     public var id: String
     public var sourceID: UUID
     public var seriesID: Int
     public var name: String
     public var posterURL: URL?
     public var backdropURL: URL?
+    public var categoryID: String?
     public var categoryName: String?
     public var plot: String?
     public var rating: String?
@@ -60,78 +62,266 @@ public struct EpisodeItem: Identifiable, Hashable, Sendable {
     }
 }
 
+/// فئة أفلام أو مسلسلات من مصدر Xtream، تُجلب عناصرها عند اختيارها فقط.
+public struct MediaCategory: Identifiable, Codable, Hashable, Sendable {
+    public var id: String { "\(sourceID.uuidString)/\(categoryID)" }
+    public var sourceID: UUID
+    public var categoryID: String
+    public var name: String
+}
+
+/// ذاكرة قرص خفيفة لفئات وعناصر كل فئة بصلاحية زمنية،
+/// حتى تفتح الشاشات فوراً دون جلب مكتبة ضخمة كل مرة.
+enum MediaDiskCache {
+    static let ttl: TimeInterval = 6 * 60 * 60
+
+    private struct Entry<T: Codable>: Codable {
+        var savedAt: Date
+        var value: T
+    }
+
+    private static var directory: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("MediaCache", isDirectory: true)
+    }
+
+    private static func fileURL(for key: String) -> URL? {
+        let safe = key.unicodeScalars.map {
+            CharacterSet.alphanumerics.contains($0) ? Character($0) : "-"
+        }
+        return directory?.appendingPathComponent(String(safe) + ".json")
+    }
+
+    static func load<T: Codable>(_ type: T.Type, key: String) -> T? {
+        guard let url = fileURL(for: key),
+              let data = try? Data(contentsOf: url),
+              let entry = try? JSONDecoder().decode(Entry<T>.self, from: data),
+              Date().timeIntervalSince(entry.savedAt) < ttl else { return nil }
+        return entry.value
+    }
+
+    static func save<T: Codable>(_ value: T, key: String) {
+        guard let url = fileURL(for: key), let directory else { return }
+        try? FileManager.default.createDirectory(at: directory,
+                                                 withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(Entry(savedAt: Date(), value: value)) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    static func clear() {
+        if let directory { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    static var sizeBytes: Int64 {
+        guard let directory,
+              let enumerator = FileManager.default.enumerator(
+                  at: directory, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
+        var total: Int64 = 0
+        for case let file as URL in enumerator {
+            total += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+        }
+        return total
+    }
+}
+
 public extension LibraryViewModel {
-    /// كل الأفلام من مصادر Xtream المحفوظة.
-    func loadMovies() async -> [MovieItem] {
-        if let moviesCache { return moviesCache }
+    // MARK: تحميل عند الطلب حسب الفئة
+
+    private var xtreamSources: [(source: PlaylistSource, client: XtreamClient)] {
+        state.sources.filter { $0.kind == .xtreamCodes }.compactMap { source in
+            KeychainStore.credentials(for: source.id).map {
+                (source: source, client: XtreamClient(credentials: $0))
+            }
+        }
+    }
+
+    /// فئات الأفلام فقط (طلب خفيف)، من الذاكرة أو القرص أو الخادم.
+    func loadMovieCategories() async -> [MediaCategory] {
+        if let movieCategoriesCache { return movieCategoriesCache }
+        if let cached = MediaDiskCache.load([MediaCategory].self, key: "movie-categories") {
+            movieCategoriesCache = cached
+            return cached
+        }
+        var result: [MediaCategory] = []
+        for (source, client) in xtreamSources {
+            do {
+                result += try await client.vodCategories().map {
+                    MediaCategory(sourceID: source.id, categoryID: $0.categoryID,
+                                  name: $0.categoryName)
+                }
+            } catch { report(error) }
+        }
+        if !result.isEmpty {
+            movieCategoriesCache = result
+            MediaDiskCache.save(result, key: "movie-categories")
+        }
+        return result
+    }
+
+    /// فئات المسلسلات فقط (طلب خفيف).
+    func loadSeriesCategories() async -> [MediaCategory] {
+        if let seriesCategoriesCache { return seriesCategoriesCache }
+        if let cached = MediaDiskCache.load([MediaCategory].self, key: "series-categories") {
+            seriesCategoriesCache = cached
+            return cached
+        }
+        var result: [MediaCategory] = []
+        for (source, client) in xtreamSources {
+            do {
+                result += try await client.seriesCategories().map {
+                    MediaCategory(sourceID: source.id, categoryID: $0.categoryID,
+                                  name: $0.categoryName)
+                }
+            } catch { report(error) }
+        }
+        if !result.isEmpty {
+            seriesCategoriesCache = result
+            MediaDiskCache.save(result, key: "series-categories")
+        }
+        return result
+    }
+
+    /// أفلام فئة واحدة فقط عبر category_id، مع ذاكرة لكل فئة.
+    func loadMovies(category: MediaCategory) async -> [MovieItem] {
+        if let cached = moviesByCategoryCache[category.id] { return cached }
+        let key = "movies-\(category.id)"
+        if let cached = MediaDiskCache.load([MovieItem].self, key: key) {
+            moviesByCategoryCache[category.id] = cached
+            return cached
+        }
+        guard let credentials = KeychainStore.credentials(for: category.sourceID) else {
+            return []
+        }
+        let client = XtreamClient(credentials: credentials)
+        do {
+            let streams = try await client.vodStreams(categoryID: category.categoryID)
+            let movies = streams.map { movie(from: $0, sourceID: category.sourceID,
+                                             categoryName: category.name, client: client) }
+            moviesByCategoryCache[category.id] = movies
+            MediaDiskCache.save(movies, key: key)
+            return movies
+        } catch {
+            report(error)
+            return []
+        }
+    }
+
+    /// مسلسلات فئة واحدة فقط عبر category_id، مع ذاكرة لكل فئة.
+    func loadSeries(category: MediaCategory) async -> [SeriesItem] {
+        if let cached = seriesByCategoryCache[category.id] { return cached }
+        let key = "series-\(category.id)"
+        if let cached = MediaDiskCache.load([SeriesItem].self, key: key) {
+            seriesByCategoryCache[category.id] = cached
+            return cached
+        }
+        guard let credentials = KeychainStore.credentials(for: category.sourceID) else {
+            return []
+        }
+        let client = XtreamClient(credentials: credentials)
+        do {
+            let items = try await client.series(categoryID: category.categoryID)
+            let series = items.map { seriesItem(from: $0, sourceID: category.sourceID,
+                                                categoryName: category.name) }
+            seriesByCategoryCache[category.id] = series
+            MediaDiskCache.save(series, key: key)
+            return series
+        } catch {
+            report(error)
+            return []
+        }
+    }
+
+    /// عدد عناصر فئة إن كانت محمّلة أصلاً، دون أي جلب جديد.
+    func knownCount(forMovieCategory category: MediaCategory) -> Int? {
+        moviesByCategoryCache[category.id]?.count
+    }
+
+    func knownCount(forSeriesCategory category: MediaCategory) -> Int? {
+        seriesByCategoryCache[category.id]?.count
+    }
+
+    /// كل الأفلام: لا تُستدعى إلا بطلب صريح (بحث في الكل).
+    func loadAllMovies() async -> [MovieItem] {
+        if let allMoviesCache { return allMoviesCache }
         var movies: [MovieItem] = []
-        for source in state.sources where source.kind == .xtreamCodes {
-            guard let credentials = KeychainStore.credentials(for: source.id) else { continue }
-            let client = XtreamClient(credentials: credentials)
+        for (source, client) in xtreamSources {
             do {
                 async let categoriesTask = client.vodCategories()
                 async let streamsTask = client.vodStreams()
                 let categories = try await categoriesTask
                 let streams = try await streamsTask
-                let names = Dictionary(uniqueKeysWithValues: categories.map { ($0.categoryID, $0.categoryName) })
-                movies += streams.map { stream in
-                    MovieItem(
-                        id: "\(source.id.uuidString)/movie-\(stream.streamID)",
-                        sourceID: source.id,
-                        streamID: stream.streamID,
-                        name: stream.name,
-                        posterURL: stream.streamIcon.flatMap(URL.init(string:)),
-                        categoryName: stream.categoryID.flatMap { names[$0] },
-                        streamURL: client.vodStreamURL(
-                            streamID: stream.streamID,
-                            containerExtension: stream.containerExtension ?? "mp4"),
-                        rating: stream.rating,
-                        addedDate: stream.added.flatMap { Double($0) }
-                            .map { Date(timeIntervalSince1970: $0) })
+                let names = Dictionary(uniqueKeysWithValues: categories.map {
+                    ($0.categoryID, $0.categoryName)
+                })
+                movies += streams.map {
+                    movie(from: $0, sourceID: source.id,
+                          categoryName: $0.categoryID.flatMap { names[$0] }, client: client)
                 }
-            } catch {
-                report(error)
-            }
+            } catch { report(error) }
         }
-        if !movies.isEmpty { moviesCache = movies }
+        if !movies.isEmpty { allMoviesCache = movies }
         return movies
     }
 
-    /// كل المسلسلات من مصادر Xtream المحفوظة.
-    func loadSeries() async -> [SeriesItem] {
-        if let seriesCache { return seriesCache }
+    /// كل المسلسلات: لا تُستدعى إلا بطلب صريح (بحث في الكل).
+    func loadAllSeries() async -> [SeriesItem] {
+        if let allSeriesCache { return allSeriesCache }
         var allSeries: [SeriesItem] = []
-        for source in state.sources where source.kind == .xtreamCodes {
-            guard let credentials = KeychainStore.credentials(for: source.id) else { continue }
-            let client = XtreamClient(credentials: credentials)
+        for (source, client) in xtreamSources {
             do {
                 async let categoriesTask = client.seriesCategories()
                 async let seriesTask = client.series()
                 let categories = try await categoriesTask
                 let series = try await seriesTask
-                let names = Dictionary(uniqueKeysWithValues: categories.map { ($0.categoryID, $0.categoryName) })
-                allSeries += series.map { item in
-                    SeriesItem(
-                        id: "\(source.id.uuidString)/series-\(item.seriesID)",
-                        sourceID: source.id,
-                        seriesID: item.seriesID,
-                        name: item.name,
-                        posterURL: item.cover.flatMap(URL.init(string:)),
-                        backdropURL: item.backdropPath.flatMap(URL.init(string:)),
-                        categoryName: item.categoryID.flatMap { names[$0] },
-                        plot: item.plot,
-                        rating: item.rating,
-                        releaseYear: item.releaseDate.map { String($0.prefix(4)) },
-                        genre: item.genre,
-                        cast: item.cast,
-                        director: item.director)
+                let names = Dictionary(uniqueKeysWithValues: categories.map {
+                    ($0.categoryID, $0.categoryName)
+                })
+                allSeries += series.map {
+                    seriesItem(from: $0, sourceID: source.id,
+                               categoryName: $0.categoryID.flatMap { names[$0] })
                 }
-            } catch {
-                report(error)
-            }
+            } catch { report(error) }
         }
-        if !allSeries.isEmpty { seriesCache = allSeries }
+        if !allSeries.isEmpty { allSeriesCache = allSeries }
         return allSeries
+    }
+
+    private func movie(from stream: XtreamVODStream, sourceID: UUID,
+                       categoryName: String?, client: XtreamClient) -> MovieItem {
+        MovieItem(
+            id: "\(sourceID.uuidString)/movie-\(stream.streamID)",
+            sourceID: sourceID,
+            streamID: stream.streamID,
+            name: stream.name,
+            posterURL: stream.streamIcon.flatMap(URL.init(string:)),
+            categoryID: stream.categoryID,
+            categoryName: categoryName,
+            streamURL: client.vodStreamURL(
+                streamID: stream.streamID,
+                containerExtension: stream.containerExtension ?? "mp4"),
+            rating: stream.rating,
+            addedDate: stream.added.flatMap { Double($0) }
+                .map { Date(timeIntervalSince1970: $0) })
+    }
+
+    private func seriesItem(from item: XtreamSeries, sourceID: UUID,
+                            categoryName: String?) -> SeriesItem {
+        SeriesItem(
+            id: "\(sourceID.uuidString)/series-\(item.seriesID)",
+            sourceID: sourceID,
+            seriesID: item.seriesID,
+            name: item.name,
+            posterURL: item.cover.flatMap(URL.init(string:)),
+            backdropURL: item.backdropPath.flatMap(URL.init(string:)),
+            categoryID: item.categoryID,
+            categoryName: categoryName,
+            plot: item.plot,
+            rating: item.rating,
+            releaseYear: item.releaseDate.map { String($0.prefix(4)) },
+            genre: item.genre,
+            cast: item.cast,
+            director: item.director)
     }
 
     /// تفاصيل فيلم كاملة من get_vod_info، وnil عند الفشل لتعرض الواجهة بيانات القائمة.
@@ -206,7 +396,7 @@ public extension LibraryViewModel {
         Array(Set(allChannels.compactMap(\.groupTitle))).sorted()
     }
 
-    // MARK: الفئات المخفية والرياضة
+    // MARK: الفئات والأعمال المخفية والمفضلة
 
     func isCategoryHidden(_ groupTitle: String?) -> Bool {
         guard let groupTitle else { return false }
@@ -218,6 +408,28 @@ public extension LibraryViewModel {
             state.hiddenGroupTitles.remove(groupTitle)
         } else {
             state.hiddenGroupTitles.insert(groupTitle)
+        }
+        store.save(state)
+    }
+
+    func isItemHidden(_ id: String) -> Bool { state.hiddenItemIDs.contains(id) }
+
+    func toggleItemHidden(_ id: String) {
+        if state.hiddenItemIDs.contains(id) {
+            state.hiddenItemIDs.remove(id)
+        } else {
+            state.hiddenItemIDs.insert(id)
+        }
+        store.save(state)
+    }
+
+    func isItemFavorite(_ id: String) -> Bool { state.favoriteItemIDs.contains(id) }
+
+    func toggleItemFavorite(_ id: String) {
+        if state.favoriteItemIDs.contains(id) {
+            state.favoriteItemIDs.remove(id)
+        } else {
+            state.favoriteItemIDs.insert(id)
         }
         store.save(state)
     }
@@ -245,12 +457,32 @@ public extension LibraryViewModel {
         return try? await XtreamClient(credentials: credentials).accountInfo()
     }
 
-    var cachedMoviesCount: Int { moviesCache?.count ?? 0 }
-    var cachedSeriesCount: Int { seriesCache?.count ?? 0 }
+    /// أعداد معروفة دون جلب المكتبة كلها (nil إن لم تُحمّل بعد).
+    var knownMoviesCount: Int? {
+        if let allMoviesCache { return allMoviesCache.count }
+        let loaded = moviesByCategoryCache.values.reduce(0) { $0 + $1.count }
+        return loaded > 0 ? loaded : nil
+    }
 
-    /// حجم الذاكرة المؤقتة (صور الشبكة وذاكرة Timeshift) بالبايت.
+    var knownSeriesCount: Int? {
+        if let allSeriesCache { return allSeriesCache.count }
+        let loaded = seriesByCategoryCache.values.reduce(0) { $0 + $1.count }
+        return loaded > 0 ? loaded : nil
+    }
+
+    func clearMediaCaches() {
+        movieCategoriesCache = nil
+        seriesCategoriesCache = nil
+        moviesByCategoryCache = [:]
+        seriesByCategoryCache = [:]
+        allMoviesCache = nil
+        allSeriesCache = nil
+        MediaDiskCache.clear()
+    }
+
+    /// حجم الذاكرة المؤقتة (صور الشبكة وبيانات الفئات وذاكرة Timeshift) بالبايت.
     func cacheSizeBytes() -> Int64 {
-        var total = Int64(URLCache.shared.currentDiskUsage)
+        var total = Int64(URLCache.shared.currentDiskUsage) + MediaDiskCache.sizeBytes
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
         if let buffer = caches?.appendingPathComponent("TimeshiftBuffer"),
            let enumerator = FileManager.default.enumerator(
@@ -264,6 +496,7 @@ public extension LibraryViewModel {
 
     func clearCache() {
         URLCache.shared.removeAllCachedResponses()
+        clearMediaCaches()
         if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
             try? FileManager.default.removeItem(
                 at: caches.appendingPathComponent("TimeshiftBuffer"))

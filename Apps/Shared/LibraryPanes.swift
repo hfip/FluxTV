@@ -1,5 +1,7 @@
 import FluxCore
+import ImageIO
 import SwiftUI
+import UIKit
 
 /// شاشة إدخال رمز الرقابة الأبوية.
 struct PINPromptView: View {
@@ -40,6 +42,84 @@ struct PINPromptView: View {
     }
 }
 
+// MARK: صور مخزنة ومصغرة
+
+/// ذاكرة صور محدودة الحجم مع تصغير عند الفك لحجم العرض،
+/// حتى لا تستهلك ملصقات مكتبة ضخمة الذاكرة ولا تبطئ التمرير.
+final class PosterImageCache {
+    static let shared = PosterImageCache()
+    private let cache = NSCache<NSString, UIImage>()
+
+    private init() {
+        cache.countLimit = 400
+        cache.totalCostLimit = 64 * 1024 * 1024
+    }
+
+    func clear() { cache.removeAllObjects() }
+
+    func image(for url: URL, maxPixelSize: CGFloat) async -> UIImage? {
+        let key = "\(url.absoluteString)|\(Int(maxPixelSize))" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let (data, _) = try? await URLSession.shared.data(from: url),
+              !Task.isCancelled,
+              let image = Self.downsample(data: data, maxPixelSize: maxPixelSize)
+        else { return nil }
+        let cost = Int(image.size.width * image.size.height * 4)
+        cache.setObject(image, forKey: key, cost: cost)
+        return image
+    }
+
+    private static func downsample(data: Data, maxPixelSize: CGFloat) -> UIImage? {
+        let options: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary)
+        else { return UIImage(data: data) }
+        let thumbOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(64, maxPixelSize)
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(
+            source, 0, thumbOptions as CFDictionary) else {
+            return UIImage(data: data)
+        }
+        return UIImage(cgImage: cgImage)
+    }
+}
+
+/// صورة ملصق/شعار تُحمّل كسولاً وتُلغى عند مغادرة الشاشة، بأبعاد ثابتة لا تتمدد.
+struct CachedImage: View {
+    let url: URL?
+    var targetWidth: CGFloat = 220
+    var contentMode: ContentMode = .fill
+    var systemImage: String = "film"
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: contentMode)
+            } else {
+                ZStack {
+                    Color.white.opacity(0.08)
+                    Image(systemName: systemImage)
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .task(id: url) {
+            guard let url else { return }
+            if let loaded = await PosterImageCache.shared.image(
+                for: url, maxPixelSize: targetWidth * 2) {
+                image = loaded
+            }
+        }
+    }
+}
+
 // MARK: مكوّنات سينمائية مشتركة
 
 /// عمل مميز في الواجهة العلوية.
@@ -74,15 +154,10 @@ struct HeroCarousel: View {
                 onTap(item)
             } label: {
                 ZStack(alignment: .bottom) {
-                    AsyncImage(url: item.posterURL) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        LinearGradient(colors: [.indigo, .black],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: heroHeight)
-                    .clipped()
+                    CachedImage(url: item.posterURL, targetWidth: 900)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: heroHeight)
+                        .clipped()
 
                     LinearGradient(colors: [.clear, .black.opacity(0.85)],
                                    startPoint: .center, endPoint: .bottom)
@@ -140,7 +215,7 @@ struct SectionTitle: View {
     }
 }
 
-/// ملصق بنسبة 2:3 مع عنوان اختياري أسفله.
+/// ملصق بنسبة 2:3 بأبعاد ثابتة مع عنوان اختياري أسفله.
 struct PosterCard: View {
     let title: String
     let posterURL: URL?
@@ -149,66 +224,17 @@ struct PosterCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            AsyncImage(url: posterURL) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                ZStack {
-                    Color.white.opacity(0.08)
-                    Image(systemName: systemImage).font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: width, height: width * 1.5)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            CachedImage(url: posterURL, targetWidth: width, systemImage: systemImage)
+                .frame(width: width, height: width * 1.5)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 14))
             Text(title)
                 .font(.subheadline)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
-                .frame(width: width, alignment: .leading)
+                .frame(width: width, height: 42, alignment: .topLeading)
         }
-    }
-}
-
-/// صف دائري للتصنيفات مع صورة ممثلة لكل تصنيف.
-struct CategoryCircleRow: View {
-    let categories: [(name: String, posterURL: URL?)]
-    @Binding var selected: String?
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 18) {
-                ForEach(categories, id: \.name) { category in
-                    Button {
-                        selected = (selected == category.name) ? nil : category.name
-                    } label: {
-                        VStack(spacing: 8) {
-                            AsyncImage(url: category.posterURL) { image in
-                                image.resizable().scaledToFill()
-                            } placeholder: {
-                                ZStack {
-                                    Color.white.opacity(0.08)
-                                    Image(systemName: "square.grid.2x2")
-                                }
-                            }
-                            .frame(width: 84, height: 84)
-                            .clipShape(Circle())
-                            .overlay {
-                                Circle().stroke(
-                                    selected == category.name ? Color.orange : Color.white.opacity(0.2),
-                                    lineWidth: selected == category.name ? 3 : 1)
-                            }
-                            Text(category.name)
-                                .font(.caption)
-                                .lineLimit(1)
-                                .frame(width: 96)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 4)
-        }
+        .frame(width: width)
     }
 }
 
@@ -276,57 +302,47 @@ struct ContinueWatchingRow: View {
     }
 }
 
-// MARK: الأفلام
-
-/// شاشة أفلام سينمائية من مصادر Xtream.
-struct MoviesView: View {
-    @ObservedObject var library: LibraryViewModel
-    @State private var movies: [MovieItem] = []
-    @State private var openedMovie: MovieItem?
-    @State private var playing: Channel?
-    @State private var loaded = false
-    @State private var query = ""
-    @State private var selectedCategory: String?
-
-    private var visibleMovies: [MovieItem] {
-        movies.filter { !library.isCategoryHidden($0.categoryName) }
+func heroSubtitle(rating: String?, extra: String?) -> String? {
+    var parts: [String] = []
+    if let rating, let value = Double(rating), value > 0 {
+        parts.append("★ \(rating)")
     }
+    if let extra, !extra.isEmpty { parts.append(extra) }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+}
 
-    private var filtered: [MovieItem] {
-        visibleMovies.filter { movie in
-            (selectedCategory == nil || movie.categoryName == selectedCategory) &&
-            (query.isEmpty || movie.name.localizedCaseInsensitiveContains(query))
-        }
-    }
+/// ترويسة صف فئة: الاسم والعدد المعروف ورابط عرض الكل.
+struct CategoryRowHeader: View {
+    let name: String
+    let count: Int?
 
-    private var heroItems: [HeroItemData] {
-        Array(visibleMovies.filter { $0.posterURL != nil }.prefix(8)).map { movie in
-            HeroItemData(id: movie.id, title: movie.name,
-                         subtitle: heroSubtitle(rating: movie.rating, extra: movie.categoryName),
-                         posterURL: movie.posterURL)
-        }
-    }
-
-    private var top20: [HeroItemData] {
-        let sorted = visibleMovies.sorted {
-            if $0.ratingValue != $1.ratingValue { return $0.ratingValue > $1.ratingValue }
-            return ($0.addedDate ?? .distantPast) > ($1.addedDate ?? .distantPast)
-        }
-        return Array(sorted.prefix(20)).map { movie in
-            HeroItemData(id: movie.id, title: movie.name, subtitle: nil,
-                         posterURL: movie.posterURL)
-        }
-    }
-
-    private var categories: [(name: String, posterURL: URL?)] {
-        var seen: [String: URL?] = [:]
-        for movie in visibleMovies {
-            if let name = movie.categoryName, seen[name] == nil {
-                seen[name] = movie.posterURL
+    var body: some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(.orange)
+                .frame(width: 4, height: 22)
+            Text(name).font(.title3.weight(.bold)).lineLimit(1)
+            if let count {
+                Text("\(count)").font(.subheadline).foregroundStyle(.secondary)
             }
+            Spacer()
+            HStack(spacing: 4) {
+                Text("show_all").font(.subheadline.weight(.semibold))
+                Image(systemName: "chevron.forward").font(.caption.weight(.bold))
+            }
+            .foregroundStyle(.orange)
         }
-        return seen.keys.sorted().map { (name: $0, posterURL: seen[$0] ?? nil) }
+        .padding(.horizontal)
+        .contentShape(Rectangle())
     }
+}
+
+/// شبكة ملصقات مقسّمة: تُعرض دفعة أولى وتُزاد عند التمرير،
+/// حتى لا تُبنى آلاف البطاقات دفعة واحدة.
+struct PagedGrid<Content: View>: View {
+    let itemCount: Int
+    @ViewBuilder let content: (Int) -> Content
+    @State private var displayCount = 60
 
     private var columns: [GridItem] {
         #if os(tvOS)
@@ -337,19 +353,78 @@ struct MoviesView: View {
     }
 
     var body: some View {
+        LazyVGrid(columns: columns, spacing: 22) {
+            ForEach(0..<min(displayCount, itemCount), id: \.self) { index in
+                content(index)
+                    .onAppear {
+                        if index >= displayCount - 12, displayCount < itemCount {
+                            displayCount += 60
+                        }
+                    }
+            }
+        }
+        .padding(.horizontal)
+    }
+}
+
+// MARK: الأفلام (تحميل حسب الفئة)
+
+/// شاشة أفلام: فئات أولاً وصفوف مختصرة تُجلب عند الظهور، لا المكتبة كلها.
+struct MoviesView: View {
+    @ObservedObject var library: LibraryViewModel
+    @State private var categories: [MediaCategory] = []
+    @State private var rows: [String: [MovieItem]] = [:]
+    @State private var loaded = false
+    @State private var query = ""
+    @State private var searchAllResults: [MovieItem]?
+    @State private var searchingAll = false
+    @State private var openedMovie: MovieItem?
+    @State private var playing: Channel?
+
+    private var visibleCategories: [MediaCategory] {
+        categories.filter { !library.isCategoryHidden($0.name) }
+    }
+
+    /// عناصر محمّلة أصلاً (من صفوف الفئات الأولى) للواجهة وأفضل 20 والبحث الفوري.
+    private var pool: [MovieItem] {
+        var seen = Set<String>()
+        return visibleCategories.flatMap { rows[$0.id] ?? [] }.filter {
+            !library.isItemHidden($0.id) && seen.insert($0.id).inserted
+        }
+    }
+
+    private var heroItems: [HeroItemData] {
+        Array(pool.filter { $0.posterURL != nil }.prefix(8)).map { movie in
+            HeroItemData(id: movie.id, title: movie.name,
+                         subtitle: heroSubtitle(rating: movie.rating, extra: movie.categoryName),
+                         posterURL: movie.posterURL)
+        }
+    }
+
+    private var top20: [HeroItemData] {
+        let sorted = pool.sorted {
+            if $0.ratingValue != $1.ratingValue { return $0.ratingValue > $1.ratingValue }
+            return ($0.addedDate ?? .distantPast) > ($1.addedDate ?? .distantPast)
+        }
+        return Array(sorted.prefix(20)).map { movie in
+            HeroItemData(id: movie.id, title: movie.name, subtitle: nil,
+                         posterURL: movie.posterURL)
+        }
+    }
+
+    var body: some View {
         Group {
             if !loaded {
                 ProgressView().controlSize(.large)
-            } else if movies.isEmpty {
+            } else if categories.isEmpty {
                 ContentUnavailableView("no_movies", systemImage: "film")
+            } else if !query.isEmpty {
+                searchResults
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 26) {
+                    LazyVStack(alignment: .leading, spacing: 26) {
                         HeroCarousel(items: heroItems) { item in
-                            openedMovie = visibleMovies.first { $0.id == item.id }
-                        }
-                        if !categories.isEmpty {
-                            CategoryCircleRow(categories: categories, selected: $selectedCategory)
+                            openedMovie = pool.first { $0.id == item.id }
                         }
                         let recent = library.recentItems(movies: true)
                         if !recent.isEmpty {
@@ -361,29 +436,17 @@ struct MoviesView: View {
                         if !top20.isEmpty {
                             SectionTitle(key: "top_20")
                             Top20Row(items: top20) { item in
-                                openedMovie = visibleMovies.first { $0.id == item.id }
+                                openedMovie = pool.first { $0.id == item.id }
                             }
                         }
-                        SectionTitle(key: "tab_movies")
-                        LazyVGrid(columns: columns, spacing: 22) {
-                            ForEach(filtered) { movie in
-                                Button {
-                                    openedMovie = movie
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        PosterCard(title: movie.name,
-                                                   posterURL: movie.posterURL,
-                                                   systemImage: "film")
-                                        if let category = movie.categoryName {
-                                            Text(category).font(.caption)
-                                                .foregroundStyle(.secondary).lineLimit(1)
-                                        }
-                                    }
-                                }
-                                .buttonStyle(.plain)
+                        ForEach(visibleCategories) { category in
+                            MovieCategoryRow(category: category, library: library,
+                                             initial: rows[category.id]) { items in
+                                rows[category.id] = items
+                            } onOpen: { movie in
+                                openedMovie = movie
                             }
                         }
-                        .padding(.horizontal)
                     }
                     .padding(.bottom, 32)
                 }
@@ -391,11 +454,16 @@ struct MoviesView: View {
             }
         }
         .modifier(SearchableIfAvailable(query: $query, promptKey: "search_movies"))
+        .onChange(of: query) { _, _ in searchAllResults = nil }
         .navigationDestination(item: $openedMovie) { movie in
             MovieDetailView(movie: movie, library: library)
         }
         .task {
-            movies = await library.loadMovies()
+            categories = await library.loadMovieCategories()
+            // أول ثلاث فئات فقط للواجهة العلوية، والباقي عند التمرير إليها.
+            for category in visibleCategories.prefix(3) where rows[category.id] == nil {
+                rows[category.id] = await library.loadMovies(category: category)
+            }
             loaded = true
         }
         .fullScreenCover(item: $playing) { channel in
@@ -403,42 +471,183 @@ struct MoviesView: View {
         }
     }
 
-}
-
-func heroSubtitle(rating: String?, extra: String?) -> String? {
-    var parts: [String] = []
-    if let rating, let value = Double(rating), value > 0 {
-        parts.append("★ \(rating)")
+    private var searchResults: some View {
+        let local = pool.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        let shown = (searchAllResults ?? local).filter { !library.isItemHidden($0.id) }
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                if searchAllResults == nil {
+                    Button {
+                        searchingAll = true
+                        Task {
+                            let all = await library.loadAllMovies()
+                            searchAllResults = all.filter {
+                                $0.name.localizedCaseInsensitiveContains(query)
+                            }
+                            searchingAll = false
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            if searchingAll { ProgressView() }
+                            Label(searchingAll ? "searching_all" : "search_all",
+                                  systemImage: "magnifyingglass")
+                                .font(.headline)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(.ultraThinMaterial,
+                                    in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(searchingAll)
+                    .padding(.horizontal)
+                }
+                PagedGrid(itemCount: shown.count) { index in
+                    let movie = shown[index]
+                    Button {
+                        openedMovie = movie
+                    } label: {
+                        PosterCard(title: movie.name, posterURL: movie.posterURL,
+                                   systemImage: "film")
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 18)
+        }
     }
-    if let extra, !extra.isEmpty { parts.append(extra) }
-    return parts.isEmpty ? nil : parts.joined(separator: " · ")
 }
 
-// MARK: المسلسلات
-
-/// شاشة مسلسلات سينمائية مع صفحة مواسم وحلقات.
-struct SeriesView: View {
+/// صف فئة أفلام مختصر يُجلب عند ظهوره أول مرة فقط.
+private struct MovieCategoryRow: View {
+    let category: MediaCategory
     @ObservedObject var library: LibraryViewModel
-    @State private var series: [SeriesItem] = []
+    let initial: [MovieItem]?
+    let onLoaded: ([MovieItem]) -> Void
+    let onOpen: (MovieItem) -> Void
+    @State private var items: [MovieItem]?
+
+    private var visible: [MovieItem] {
+        (items ?? initial ?? []).filter { !library.isItemHidden($0.id) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            NavigationLink {
+                MovieCategoryView(category: category, library: library)
+            } label: {
+                CategoryRowHeader(name: category.name,
+                                  count: items?.count ?? initial?.count)
+                    .foregroundStyle(.primary)
+            }
+            .buttonStyle(.plain)
+
+            if items == nil && initial == nil {
+                ProgressView().padding(.horizontal)
+            } else if visible.isEmpty {
+                Text("no_movies").font(.subheadline).foregroundStyle(.secondary)
+                    .padding(.horizontal)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 16) {
+                        ForEach(visible.prefix(15)) { movie in
+                            Button {
+                                onOpen(movie)
+                            } label: {
+                                PosterCard(title: movie.name, posterURL: movie.posterURL,
+                                           systemImage: "film")
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+            }
+        }
+        .task(id: category.id) {
+            guard items == nil, initial == nil else { return }
+            let loaded = await library.loadMovies(category: category)
+            items = loaded
+            onLoaded(loaded)
+        }
+    }
+}
+
+/// كل أفلام فئة واحدة بشبكة مقسّمة وبحث داخلها.
+private struct MovieCategoryView: View {
+    let category: MediaCategory
+    @ObservedObject var library: LibraryViewModel
+    @State private var movies: [MovieItem] = []
     @State private var loaded = false
     @State private var query = ""
-    @State private var selectedCategory: String?
+    @State private var openedMovie: MovieItem?
+
+    private var shown: [MovieItem] {
+        movies.filter {
+            !library.isItemHidden($0.id) &&
+            (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query))
+        }
+    }
+
+    var body: some View {
+        Group {
+            if !loaded {
+                ProgressView().controlSize(.large)
+            } else {
+                ScrollView {
+                    PagedGrid(itemCount: shown.count) { index in
+                        let movie = shown[index]
+                        Button {
+                            openedMovie = movie
+                        } label: {
+                            PosterCard(title: movie.name, posterURL: movie.posterURL,
+                                       systemImage: "film")
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.vertical, 18)
+                }
+            }
+        }
+        .navigationTitle(category.name)
+        .modifier(SearchableIfAvailable(query: $query, promptKey: "search_movies"))
+        .navigationDestination(item: $openedMovie) { movie in
+            MovieDetailView(movie: movie, library: library)
+        }
+        .task {
+            movies = await library.loadMovies(category: category)
+            loaded = true
+        }
+    }
+}
+
+// MARK: المسلسلات (تحميل حسب الفئة)
+
+/// شاشة مسلسلات: فئات أولاً وصفوف مختصرة تُجلب عند الظهور.
+struct SeriesView: View {
+    @ObservedObject var library: LibraryViewModel
+    @State private var categories: [MediaCategory] = []
+    @State private var rows: [String: [SeriesItem]] = [:]
+    @State private var loaded = false
+    @State private var query = ""
+    @State private var searchAllResults: [SeriesItem]?
+    @State private var searchingAll = false
     @State private var openedSeries: SeriesItem?
     @State private var playing: Channel?
 
-    private var visibleSeries: [SeriesItem] {
-        series.filter { !library.isCategoryHidden($0.categoryName) }
+    private var visibleCategories: [MediaCategory] {
+        categories.filter { !library.isCategoryHidden($0.name) }
     }
 
-    private var filtered: [SeriesItem] {
-        visibleSeries.filter { item in
-            (selectedCategory == nil || item.categoryName == selectedCategory) &&
-            (query.isEmpty || item.name.localizedCaseInsensitiveContains(query))
+    private var pool: [SeriesItem] {
+        var seen = Set<String>()
+        return visibleCategories.flatMap { rows[$0.id] ?? [] }.filter {
+            !library.isItemHidden($0.id) && seen.insert($0.id).inserted
         }
     }
 
     private var heroItems: [HeroItemData] {
-        Array(visibleSeries.filter { $0.posterURL != nil }.prefix(8)).map { item in
+        Array(pool.filter { $0.posterURL != nil }.prefix(8)).map { item in
             HeroItemData(id: item.id, title: item.name,
                          subtitle: heroSubtitle(rating: item.rating,
                                                 extra: item.releaseYear ?? item.categoryName),
@@ -447,45 +656,25 @@ struct SeriesView: View {
     }
 
     private var top20: [HeroItemData] {
-        let sorted = visibleSeries.sorted { $0.ratingValue > $1.ratingValue }
-        return Array(sorted.prefix(20)).map { item in
+        Array(pool.sorted { $0.ratingValue > $1.ratingValue }.prefix(20)).map { item in
             HeroItemData(id: item.id, title: item.name, subtitle: nil,
                          posterURL: item.posterURL)
         }
-    }
-
-    private var categories: [(name: String, posterURL: URL?)] {
-        var seen: [String: URL?] = [:]
-        for item in visibleSeries {
-            if let name = item.categoryName, seen[name] == nil {
-                seen[name] = item.posterURL
-            }
-        }
-        return seen.keys.sorted().map { (name: $0, posterURL: seen[$0] ?? nil) }
-    }
-
-    private var columns: [GridItem] {
-        #if os(tvOS)
-        [GridItem(.adaptive(minimum: 240), spacing: 40)]
-        #else
-        [GridItem(.adaptive(minimum: 118), spacing: 16)]
-        #endif
     }
 
     var body: some View {
         Group {
             if !loaded {
                 ProgressView().controlSize(.large)
-            } else if series.isEmpty {
+            } else if categories.isEmpty {
                 ContentUnavailableView("no_series", systemImage: "rectangle.stack")
+            } else if !query.isEmpty {
+                searchResults
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 26) {
+                    LazyVStack(alignment: .leading, spacing: 26) {
                         HeroCarousel(items: heroItems) { item in
-                            openedSeries = visibleSeries.first { $0.id == item.id }
-                        }
-                        if !categories.isEmpty {
-                            CategoryCircleRow(categories: categories, selected: $selectedCategory)
+                            openedSeries = pool.first { $0.id == item.id }
                         }
                         let recent = library.recentItems(episodes: true)
                         if !recent.isEmpty {
@@ -497,29 +686,17 @@ struct SeriesView: View {
                         if !top20.isEmpty {
                             SectionTitle(key: "top_20")
                             Top20Row(items: top20) { item in
-                                openedSeries = visibleSeries.first { $0.id == item.id }
+                                openedSeries = pool.first { $0.id == item.id }
                             }
                         }
-                        SectionTitle(key: "tab_series")
-                        LazyVGrid(columns: columns, spacing: 22) {
-                            ForEach(filtered) { item in
-                                NavigationLink {
-                                    SeriesDetailView(series: item, library: library)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        PosterCard(title: item.name,
-                                                   posterURL: item.posterURL,
-                                                   systemImage: "rectangle.stack")
-                                        if let category = item.categoryName {
-                                            Text(category).font(.caption)
-                                                .foregroundStyle(.secondary).lineLimit(1)
-                                        }
-                                    }
-                                }
-                                .buttonStyle(.plain)
+                        ForEach(visibleCategories) { category in
+                            SeriesCategoryRow(category: category, library: library,
+                                              initial: rows[category.id]) { items in
+                                rows[category.id] = items
+                            } onOpen: { item in
+                                openedSeries = item
                             }
                         }
-                        .padding(.horizontal)
                     }
                     .padding(.bottom, 32)
                 }
@@ -527,46 +704,181 @@ struct SeriesView: View {
             }
         }
         .modifier(SearchableIfAvailable(query: $query, promptKey: "search_series"))
+        .onChange(of: query) { _, _ in searchAllResults = nil }
         .navigationDestination(item: $openedSeries) { item in
             SeriesDetailView(series: item, library: library)
         }
         .task {
-            series = await library.loadSeries()
+            categories = await library.loadSeriesCategories()
+            for category in visibleCategories.prefix(3) where rows[category.id] == nil {
+                rows[category.id] = await library.loadSeries(category: category)
+            }
             loaded = true
         }
         .fullScreenCover(item: $playing) { channel in
             PlayerScreen(channel: channel, channels: [channel], library: library)
         }
     }
+
+    private var searchResults: some View {
+        let local = pool.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        let shown = (searchAllResults ?? local).filter { !library.isItemHidden($0.id) }
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                if searchAllResults == nil {
+                    Button {
+                        searchingAll = true
+                        Task {
+                            let all = await library.loadAllSeries()
+                            searchAllResults = all.filter {
+                                $0.name.localizedCaseInsensitiveContains(query)
+                            }
+                            searchingAll = false
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            if searchingAll { ProgressView() }
+                            Label(searchingAll ? "searching_all" : "search_all",
+                                  systemImage: "magnifyingglass")
+                                .font(.headline)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(.ultraThinMaterial,
+                                    in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(searchingAll)
+                    .padding(.horizontal)
+                }
+                PagedGrid(itemCount: shown.count) { index in
+                    let item = shown[index]
+                    Button {
+                        openedSeries = item
+                    } label: {
+                        PosterCard(title: item.name, posterURL: item.posterURL,
+                                   systemImage: "rectangle.stack")
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 18)
+        }
+    }
+}
+
+/// صف فئة مسلسلات مختصر يُجلب عند ظهوره أول مرة فقط.
+private struct SeriesCategoryRow: View {
+    let category: MediaCategory
+    @ObservedObject var library: LibraryViewModel
+    let initial: [SeriesItem]?
+    let onLoaded: ([SeriesItem]) -> Void
+    let onOpen: (SeriesItem) -> Void
+    @State private var items: [SeriesItem]?
+
+    private var visible: [SeriesItem] {
+        (items ?? initial ?? []).filter { !library.isItemHidden($0.id) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            NavigationLink {
+                SeriesCategoryView(category: category, library: library)
+            } label: {
+                CategoryRowHeader(name: category.name,
+                                  count: items?.count ?? initial?.count)
+                    .foregroundStyle(.primary)
+            }
+            .buttonStyle(.plain)
+
+            if items == nil && initial == nil {
+                ProgressView().padding(.horizontal)
+            } else if visible.isEmpty {
+                Text("no_series").font(.subheadline).foregroundStyle(.secondary)
+                    .padding(.horizontal)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 16) {
+                        ForEach(visible.prefix(15)) { item in
+                            Button {
+                                onOpen(item)
+                            } label: {
+                                PosterCard(title: item.name, posterURL: item.posterURL,
+                                           systemImage: "rectangle.stack")
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+            }
+        }
+        .task(id: category.id) {
+            guard items == nil, initial == nil else { return }
+            let loaded = await library.loadSeries(category: category)
+            items = loaded
+            onLoaded(loaded)
+        }
+    }
+}
+
+/// كل مسلسلات فئة واحدة بشبكة مقسّمة وبحث داخلها.
+private struct SeriesCategoryView: View {
+    let category: MediaCategory
+    @ObservedObject var library: LibraryViewModel
+    @State private var series: [SeriesItem] = []
+    @State private var loaded = false
+    @State private var query = ""
+    @State private var openedSeries: SeriesItem?
+
+    private var shown: [SeriesItem] {
+        series.filter {
+            !library.isItemHidden($0.id) &&
+            (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query))
+        }
+    }
+
+    var body: some View {
+        Group {
+            if !loaded {
+                ProgressView().controlSize(.large)
+            } else {
+                ScrollView {
+                    PagedGrid(itemCount: shown.count) { index in
+                        let item = shown[index]
+                        Button {
+                            openedSeries = item
+                        } label: {
+                            PosterCard(title: item.name, posterURL: item.posterURL,
+                                       systemImage: "rectangle.stack")
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.vertical, 18)
+                }
+            }
+        }
+        .navigationTitle(category.name)
+        .modifier(SearchableIfAvailable(query: $query, promptKey: "search_series"))
+        .navigationDestination(item: $openedSeries) { item in
+            SeriesDetailView(series: item, library: library)
+        }
+        .task {
+            series = await library.loadSeries(category: category)
+            loaded = true
+        }
+    }
 }
 
 // MARK: صفحات التفاصيل
 
-/// شريحة معلومة صغيرة (تقييم، سنة، مدة، نوع).
-private struct MetaChip: View {
-    let text: String
-    var systemImage: String?
-
-    var body: some View {
-        HStack(spacing: 5) {
-            if let systemImage {
-                Image(systemName: systemImage).foregroundStyle(.orange)
-            }
-            Text(text)
-        }
-        .font(.subheadline.weight(.semibold))
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(.ultraThinMaterial, in: Capsule())
-    }
-}
-
-/// ترويسة تفاصيل: خلفية/ملصق كبير، عنوان، شرائح ميتا، وصف، طاقم ومخرج.
+/// ترويسة تفاصيل على طراز المرجع: خلفية بزوايا دائرية، عنوان،
+/// سطر بيانات (سنة • مواسم/مدة • تقييم • نوع)، وصف وطاقم.
 private struct DetailHeader: View {
     let title: String
     let backdropURL: URL?
     let posterURL: URL?
-    let chips: [(text: String, systemImage: String?)]
+    let metaLine: String?
     let plot: String?
     let cast: String?
     let director: String?
@@ -574,73 +886,32 @@ private struct DetailHeader: View {
 
     private var headerHeight: CGFloat {
         #if os(tvOS)
-        560
+        620
         #else
-        430
+        460
         #endif
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            ZStack(alignment: .bottomLeading) {
-                AsyncImage(url: backdropURL ?? posterURL) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    LinearGradient(colors: [.indigo, .black],
-                                   startPoint: .top, endPoint: .bottom)
-                }
+            CachedImage(url: backdropURL ?? posterURL, targetWidth: 900)
                 .frame(maxWidth: .infinity)
                 .frame(height: headerHeight)
                 .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 28))
+                .padding(.horizontal, 16)
 
-                LinearGradient(colors: [.clear, .black.opacity(0.9)],
-                               startPoint: .center, endPoint: .bottom)
-
-                HStack(alignment: .bottom, spacing: 18) {
-                    AsyncImage(url: posterURL) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        ZStack {
-                            Color.white.opacity(0.12)
-                            Image(systemName: "film").font(.largeTitle)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(width: 118, height: 177)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 14)
-                            .stroke(Color.white.opacity(0.25), lineWidth: 1)
-                    }
-
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(title)
-                            .font(.system(size: 30, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .lineLimit(3)
-                        if !chips.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(chips, id: \.text) { chip in
-                                        MetaChip(text: chip.text,
-                                                 systemImage: chip.systemImage)
-                                            .foregroundStyle(.white)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 12) {
+                Text(title)
+                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                    .lineLimit(3)
+                if let metaLine {
+                    Text(metaLine)
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 20)
-            }
-
-            VStack(alignment: .leading, spacing: 14) {
                 if let plot, !plot.isEmpty {
-                    Text(plot)
-                        .font(.body)
-                        .foregroundStyle(.primary.opacity(0.9))
+                    Text(plot).font(.body).foregroundStyle(.primary.opacity(0.9))
                 }
                 if let cast, !cast.isEmpty {
                     LabeledContent("cast") {
@@ -666,29 +937,87 @@ private struct DetailHeader: View {
     }
 }
 
-/// يجمع شرائح الميتا من بيانات التفاصيل مع احتياطي بيانات القائمة.
-private func metaChips(rating: String?, year: String?, duration: String?,
-                       genre: String?, category: String?)
-    -> [(text: String, systemImage: String?)] {
-    var chips: [(text: String, systemImage: String?)] = []
+/// سطر بيانات التفاصيل من حقول الخادم فقط، دون اختلاق.
+private func metaLine(year: String?, middle: String?, rating: String?,
+                      genre: String?, category: String?) -> String? {
+    var parts: [String] = []
+    if let year, !year.isEmpty { parts.append(year) }
+    if let middle, !middle.isEmpty { parts.append(middle) }
     if let rating, let value = Double(rating), value > 0 {
-        chips.append((text: rating, systemImage: "star.fill"))
+        parts.append("★ \(rating)")
     }
-    if let year, !year.isEmpty { chips.append((text: year, systemImage: "calendar")) }
-    if let duration, !duration.isEmpty {
-        chips.append((text: duration, systemImage: "clock"))
+    if let genre, !genre.isEmpty {
+        parts.append(genre)
+    } else if parts.isEmpty, let category, !category.isEmpty {
+        parts.append(category)
     }
-    if let genre, !genre.isEmpty { chips.append((text: genre, systemImage: nil)) }
-    if chips.isEmpty, let category, !category.isEmpty {
-        chips.append((text: category, systemImage: nil))
+    return parts.isEmpty ? nil : parts.joined(separator: " • ")
+}
+
+/// أزرار إجراءات التفاصيل: تشغيل برتقالي عريض ومفضلة وقائمة خيارات.
+private struct DetailActions: View {
+    let playEnabled: Bool
+    let isFavorite: Bool
+    let isHidden: Bool
+    let categoryName: String?
+    let isCategoryLocked: Bool
+    let onPlay: () -> Void
+    let onToggleFavorite: () -> Void
+    let onToggleHidden: () -> Void
+    let onToggleCategoryLock: () -> Void
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Button(action: onPlay) {
+                Label("play", systemImage: "play.fill")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+            .disabled(!playEnabled)
+
+            Button(action: onToggleFavorite) {
+                Image(systemName: isFavorite ? "heart.fill" : "heart")
+                    .font(.title3)
+                    .foregroundStyle(.orange)
+                    .padding(14)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+            }
+            .buttonStyle(.plain)
+
+            Menu {
+                Button(action: onToggleFavorite) {
+                    Label(isFavorite ? "remove_favorite" : "add_favorite",
+                          systemImage: isFavorite ? "heart.slash" : "heart")
+                }
+                Button(action: onToggleHidden) {
+                    Label(isHidden ? "unhide_item" : "hide_item",
+                          systemImage: isHidden ? "eye" : "eye.slash")
+                }
+                if categoryName != nil {
+                    Button(action: onToggleCategoryLock) {
+                        Label(isCategoryLocked ? "unlock_category" : "lock_category",
+                              systemImage: isCategoryLocked ? "lock.open" : "lock")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.title3)
+                    .padding(14)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+            }
+        }
+        .padding(.horizontal, 20)
     }
-    return chips
 }
 
 /// صفحة تفاصيل فيلم غنية مع زر تشغيل.
 private struct MovieDetailView: View {
     let movie: MovieItem
     @ObservedObject var library: LibraryViewModel
+    @Environment(\.dismiss) private var dismiss
     @State private var details: XtreamMediaInfo?
     @State private var playing: Channel?
 
@@ -699,32 +1028,40 @@ private struct MovieDetailView: View {
                     title: details?.name ?? movie.name,
                     backdropURL: details?.backdrop.flatMap(URL.init(string:)),
                     posterURL: details?.poster.flatMap(URL.init(string:)) ?? movie.posterURL,
-                    chips: metaChips(rating: details?.rating ?? movie.rating,
-                                     year: details?.releaseYear,
-                                     duration: details?.durationText,
-                                     genre: details?.genre,
-                                     category: movie.categoryName),
+                    metaLine: metaLine(year: details?.releaseYear,
+                                       middle: details?.durationText,
+                                       rating: details?.rating ?? movie.rating,
+                                       genre: details?.genre,
+                                       category: movie.categoryName),
                     plot: details?.plot,
                     cast: details?.cast,
                     director: details?.director,
                     country: details?.country)
 
-                Button {
-                    library.markWatched(movie.asChannel)
-                    playing = movie.asChannel
-                } label: {
-                    Label("play", systemImage: "play.fill")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.orange)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 32)
+                DetailActions(
+                    playEnabled: true,
+                    isFavorite: library.isItemFavorite(movie.id),
+                    isHidden: library.isItemHidden(movie.id),
+                    categoryName: movie.categoryName,
+                    isCategoryLocked: library.isCategoryLocked(movie.categoryName),
+                    onPlay: {
+                        library.markWatched(movie.asChannel)
+                        playing = movie.asChannel
+                    },
+                    onToggleFavorite: { library.toggleItemFavorite(movie.id) },
+                    onToggleHidden: {
+                        library.toggleItemHidden(movie.id)
+                        if library.isItemHidden(movie.id) { dismiss() }
+                    },
+                    onToggleCategoryLock: {
+                        if let category = movie.categoryName {
+                            library.toggleCategoryLock(category)
+                        }
+                    })
+                    .padding(.bottom, 32)
             }
+            .padding(.top, 16)
         }
-        .ignoresSafeArea(edges: .top)
         .task {
             details = await library.loadMovieDetails(for: movie)
         }
@@ -734,86 +1071,46 @@ private struct MovieDetailView: View {
     }
 }
 
-/// بطاقة حلقة بصورة مصغرة: عمودية (ملصق) أو أفقية (عريضة) حسب الإعداد.
+/// بطاقة حلقة بأبعاد ثابتة: صورة 16:9 وتحتها S/E والمدة، بلا تداخل.
 private struct EpisodeCard: View {
     let episode: EpisodeItem
-    let horizontal: Bool
+    let width: CGFloat
 
     var body: some View {
-        Group {
-            if horizontal {
-                HStack(spacing: 14) {
-                    thumbnail
-                        .frame(width: 168, height: 96)
-                    VStack(alignment: .leading, spacing: 6) {
-                        episodeNumberBadge
-                        Text(episode.title)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                        if let duration = episode.durationText {
-                            Label(duration, systemImage: "clock")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "play.circle.fill")
-                        .font(.title)
-                        .foregroundStyle(.orange)
+        VStack(alignment: .leading, spacing: 8) {
+            CachedImage(url: episode.posterURL, targetWidth: width,
+                        systemImage: "play.rectangle")
+                .frame(width: width, height: width * 9 / 16)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+            HStack(spacing: 8) {
+                Text("S\(episode.season) E\(episode.episodeNumber)")
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                if let duration = episode.durationText {
+                    Text(duration)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                .padding(12)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    ZStack(alignment: .topLeading) {
-                        thumbnail
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 190)
-                        episodeNumberBadge
-                            .padding(8)
-                    }
-                    Text(episode.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    if let duration = episode.durationText {
-                        Label(duration, systemImage: "clock")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+                Spacer(minLength: 0)
             }
+            .frame(width: width)
+            Text(episode.title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(width: width, alignment: .leading)
         }
+        .frame(width: width)
         .contentShape(Rectangle())
-    }
-
-    private var thumbnail: some View {
-        AsyncImage(url: episode.posterURL) { image in
-            image.resizable().scaledToFill()
-        } placeholder: {
-            ZStack {
-                Color.white.opacity(0.08)
-                Image(systemName: "play.rectangle").font(.largeTitle)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-
-    private var episodeNumberBadge: some View {
-        Text("\(episode.episodeNumber)")
-            .font(.caption.weight(.bold).monospacedDigit())
-            .foregroundStyle(.white)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(Color.orange, in: Capsule())
     }
 }
 
-/// صفحة تفاصيل مسلسل غنية مع بطاقات حلقات بالمواسم.
+/// صفحة تفاصيل مسلسل غنية مع حلقات بالمواسم على طراز المرجع.
 private struct SeriesDetailView: View {
     let series: SeriesItem
     @ObservedObject var library: LibraryViewModel
+    @Environment(\.dismiss) private var dismiss
     @State private var details: XtreamMediaInfo?
     @State private var seasons: [(season: Int, episodes: [EpisodeItem])] = []
     @State private var loaded = false
@@ -822,20 +1119,15 @@ private struct SeriesDetailView: View {
 
     private var horizontal: Bool { episodeCardLayout == "horizontal" }
 
-    private var episodeColumns: [GridItem] {
-        if horizontal {
-            #if os(tvOS)
-            return [GridItem(.adaptive(minimum: 620), spacing: 32)]
-            #else
-            return [GridItem(.adaptive(minimum: 330), spacing: 16)]
-            #endif
-        }
+    private var cardWidth: CGFloat {
         #if os(tvOS)
-        return [GridItem(.adaptive(minimum: 250), spacing: 36)]
+        horizontal ? 420 : 340
         #else
-        return [GridItem(.adaptive(minimum: 148), spacing: 16)]
+        horizontal ? 240 : 168
         #endif
     }
+
+    private var firstEpisode: EpisodeItem? { seasons.first?.episodes.first }
 
     var body: some View {
         ScrollView {
@@ -846,15 +1138,40 @@ private struct SeriesDetailView: View {
                         ?? series.backdropURL,
                     posterURL: details?.poster.flatMap(URL.init(string:))
                         ?? series.posterURL,
-                    chips: metaChips(rating: details?.rating ?? series.rating,
-                                     year: details?.releaseYear ?? series.releaseYear,
-                                     duration: details?.durationText,
-                                     genre: details?.genre ?? series.genre,
-                                     category: series.categoryName),
+                    metaLine: metaLine(
+                        year: details?.releaseYear ?? series.releaseYear,
+                        middle: seasons.isEmpty ? details?.durationText
+                            : "\(seasons.count) " + String(localized: "seasons_unit"),
+                        rating: details?.rating ?? series.rating,
+                        genre: details?.genre ?? series.genre,
+                        category: series.categoryName),
                     plot: details?.plot ?? series.plot,
                     cast: details?.cast ?? series.cast,
                     director: details?.director ?? series.director,
                     country: details?.country)
+
+                DetailActions(
+                    playEnabled: firstEpisode != nil,
+                    isFavorite: library.isItemFavorite(series.id),
+                    isHidden: library.isItemHidden(series.id),
+                    categoryName: series.categoryName,
+                    isCategoryLocked: library.isCategoryLocked(series.categoryName),
+                    onPlay: {
+                        if let episode = firstEpisode {
+                            library.markWatched(episode.asChannel)
+                            playing = episode.asChannel
+                        }
+                    },
+                    onToggleFavorite: { library.toggleItemFavorite(series.id) },
+                    onToggleHidden: {
+                        library.toggleItemHidden(series.id)
+                        if library.isItemHidden(series.id) { dismiss() }
+                    },
+                    onToggleCategoryLock: {
+                        if let category = series.categoryName {
+                            library.toggleCategoryLock(category)
+                        }
+                    })
 
                 if !loaded {
                     ProgressView().controlSize(.large)
@@ -871,26 +1188,33 @@ private struct SeriesDetailView: View {
                         .font(.title3.weight(.bold))
                         .padding(.horizontal, 20)
 
-                        LazyVGrid(columns: episodeColumns, spacing: 18) {
-                            ForEach(season.episodes) { episode in
-                                Button {
-                                    library.markWatched(episode.asChannel)
-                                    playing = episode.asChannel
-                                } label: {
-                                    EpisodeCard(episode: episode,
-                                                horizontal: horizontal)
-                                        .foregroundStyle(.primary)
+                        if horizontal {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                LazyHStack(alignment: .top, spacing: 16) {
+                                    ForEach(season.episodes) { episode in
+                                        episodeButton(episode)
+                                    }
                                 }
-                                .buttonStyle(.plain)
+                                .padding(.horizontal, 20)
                             }
+                        } else {
+                            LazyVGrid(
+                                columns: [GridItem(.adaptive(minimum: cardWidth,
+                                                             maximum: cardWidth),
+                                                   spacing: 16)],
+                                alignment: .leading, spacing: 20) {
+                                ForEach(season.episodes) { episode in
+                                    episodeButton(episode)
+                                }
+                            }
+                            .padding(.horizontal, 20)
                         }
-                        .padding(.horizontal, 20)
                     }
                 }
             }
+            .padding(.top, 16)
             .padding(.bottom, 32)
         }
-        .ignoresSafeArea(edges: .top)
         .task {
             let detail = await library.loadSeriesDetail(for: series)
             details = detail.info
@@ -900,6 +1224,17 @@ private struct SeriesDetailView: View {
         .fullScreenCover(item: $playing) { channel in
             PlayerScreen(channel: channel, channels: [channel], library: library)
         }
+    }
+
+    private func episodeButton(_ episode: EpisodeItem) -> some View {
+        Button {
+            library.markWatched(episode.asChannel)
+            playing = episode.asChannel
+        } label: {
+            EpisodeCard(episode: episode, width: cardWidth)
+                .foregroundStyle(.primary)
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -931,13 +1266,11 @@ struct SportsView: View {
                                     }
                                 } label: {
                                     HStack(spacing: 12) {
-                                        AsyncImage(url: channel.logoURL) { image in
-                                            image.resizable().scaledToFit()
-                                        } placeholder: {
-                                            Image(systemName: "sportscourt")
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        .frame(width: 52, height: 40)
+                                        CachedImage(url: channel.logoURL, targetWidth: 120,
+                                                    contentMode: .fit,
+                                                    systemImage: "sportscourt")
+                                            .frame(width: 52, height: 40)
+                                            .clipped()
                                         Text(channel.name).foregroundStyle(.primary)
                                         Spacer()
                                         if library.isFavorite(channel) {

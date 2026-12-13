@@ -2,7 +2,7 @@ import Foundation
 
 /// معلومات أساسية عن حزمة FluxCore المشتركة بين iOS وtvOS.
 public enum FluxCoreInfo {
-    public static let version = "1.2.1"
+    public static let version = "1.3.0"
     public static let minimumOSVersion = "17.0"
 }
 

@@ -92,31 +92,23 @@ struct ContentView: View {
 
 // MARK: البث المباشر
 
+/// قائمة فئات القنوات بعدّادات على طراز المرجع، والنقر يفتح فئة واحدة فقط.
 private struct LiveHomeView: View {
     @ObservedObject var library: LibraryViewModel
     @Binding var showingAddSource: Bool
     @State private var query = ""
-    @State private var selectedCategory: String?
     @State private var playing: Channel?
     @State private var pendingLocked: Channel?
+    @State private var categories: [(name: String, count: Int)] = []
 
-    private var categories: [(name: String, count: Int)] {
-        library.visibleChannels.groupedByCategory()
-            .map { (name: $0.category, count: $0.channels.count) }
-    }
-
-    private var shownChannels: [Channel] {
-        var channels = library.visibleChannels
-        if let selectedCategory {
-            channels = channels.filter { $0.groupTitle == selectedCategory }
-        }
-        return channels.searching(query)
+    private var searchResults: [Channel] {
+        library.visibleChannels.searching(query)
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                LazyVStack(alignment: .leading, spacing: 22) {
                     HStack {
                         Text("tab_live")
                             .font(.system(size: 34, weight: .bold, design: .rounded))
@@ -149,23 +141,26 @@ private struct LiveHomeView: View {
                             Button("add_source") { showingAddSource = true }
                                 .buttonStyle(.borderedProminent)
                         }
+                    } else if !query.isEmpty {
+                        ChannelPagedList(channels: searchResults, library: library,
+                                         onPlay: play)
                     } else {
                         let recent = library.recentItems()
                         if !recent.isEmpty {
                             SectionTitle(key: "continue_watching")
                             ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 14) {
+                                LazyHStack(spacing: 14) {
                                     ForEach(recent) { item in
                                         Button {
                                             play(item.asChannel)
                                         } label: {
                                             HStack(spacing: 12) {
-                                                AsyncImage(url: item.posterURL) { image in
-                                                    image.resizable().scaledToFit()
-                                                } placeholder: {
-                                                    Image(systemName: "tv")
-                                                }
-                                                .frame(width: 56, height: 42)
+                                                CachedImage(url: item.posterURL,
+                                                            targetWidth: 120,
+                                                            contentMode: .fit,
+                                                            systemImage: "tv")
+                                                    .frame(width: 56, height: 42)
+                                                    .clipped()
                                                 VStack(alignment: .leading, spacing: 2) {
                                                     Text(item.name).lineLimit(1)
                                                         .foregroundStyle(.primary)
@@ -185,76 +180,56 @@ private struct LiveHomeView: View {
                             }
                         }
 
-                        // شرائح تصفية الفئات
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                chip(title: nil, count: library.visibleChannels.count)
-                                ForEach(categories, id: \.name) { category in
-                                    chip(title: category.name, count: category.count)
-                                }
+                        // جميع الفئات / جميع القنوات بعدّادات
+                        VStack(spacing: 0) {
+                            NavigationLink {
+                                ChannelCategoryView(titleKey: "all_channels",
+                                                    channels: library.visibleChannels,
+                                                    library: library)
+                            } label: {
+                                categoryRow(title: nil, count: library.visibleChannels.count,
+                                            systemImage: "square.grid.2x2.fill")
                             }
-                            .padding(.horizontal)
+                            .buttonStyle(.plain)
+                            Divider().padding(.leading, 64)
+                            HStack(spacing: 14) {
+                                Image(systemName: "list.bullet")
+                                    .foregroundStyle(.orange)
+                                    .frame(width: 34)
+                                Text("all_categories").foregroundStyle(.primary)
+                                Spacer()
+                                Text("\(categories.count)")
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 14)
                         }
+                        .background(.ultraThinMaterial,
+                                    in: RoundedRectangle(cornerRadius: 18))
+                        .padding(.horizontal)
 
-                        if selectedCategory == nil && query.isEmpty {
-                            SectionTitle(key: "categories")
-                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
-                                      spacing: 14) {
-                                ForEach(categories, id: \.name) { category in
-                                    Button {
-                                        selectedCategory = category.name
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 8) {
-                                            Image(systemName: "tv.fill")
-                                                .foregroundStyle(.orange)
-                                                .padding(10)
-                                                .background(Color.orange.opacity(0.15),
-                                                            in: Circle())
-                                            Text(category.name)
-                                                .font(.headline)
-                                                .lineLimit(2)
-                                                .multilineTextAlignment(.leading)
-                                                .foregroundStyle(.primary)
-                                            Text("\(category.count) ")
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                            + Text("channels_unit")
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(16)
-                                        .background(.ultraThinMaterial,
-                                                    in: RoundedRectangle(cornerRadius: 18))
-                                    }
-                                    .buttonStyle(.plain)
+                        SectionTitle(key: "categories")
+                        LazyVStack(spacing: 0) {
+                            ForEach(categories, id: \.name) { category in
+                                NavigationLink {
+                                    ChannelCategoryView(
+                                        title: category.name,
+                                        channels: library.visibleChannels.filter {
+                                            $0.groupTitle == category.name
+                                        },
+                                        library: library)
+                                } label: {
+                                    categoryRow(title: category.name, count: category.count,
+                                                systemImage: "tv.fill")
                                 }
-                            }
-                            .padding(.horizontal)
-                        } else {
-                            LazyVStack(spacing: 4) {
-                                ForEach(shownChannels) { channel in
-                                    Button {
-                                        play(channel)
-                                    } label: {
-                                        ChannelRow(channel: channel,
-                                                   isFavorite: library.isFavorite(channel))
-                                            .padding(.horizontal)
-                                            .padding(.vertical, 8)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .contextMenu {
-                                        Button {
-                                            library.toggleFavorite(channel)
-                                        } label: {
-                                            Label("tab_favorites",
-                                                  systemImage: library.isFavorite(channel)
-                                                    ? "star.slash" : "star")
-                                        }
-                                    }
-                                }
+                                .buttonStyle(.plain)
+                                Divider().padding(.leading, 64)
                             }
                         }
+                        .background(.ultraThinMaterial,
+                                    in: RoundedRectangle(cornerRadius: 18))
+                        .padding(.horizontal)
                     }
                 }
                 .padding(.top, 12)
@@ -264,6 +239,10 @@ private struct LiveHomeView: View {
             .searchable(text: $query, prompt: Text("search_channels"))
             .toolbar {
                 Button { showingAddSource = true } label: { Image(systemName: "plus") }
+            }
+            .task(id: library.allChannels.count) {
+                categories = library.visibleChannels.groupedByCategory()
+                    .map { (name: $0.category, count: $0.channels.count) }
             }
             .fullScreenCover(item: $playing) { channel in
                 PlayerScreen(channel: channel, channels: library.visibleChannels,
@@ -279,26 +258,27 @@ private struct LiveHomeView: View {
         }
     }
 
-    private func chip(title: String?, count: Int) -> some View {
-        Button {
-            selectedCategory = title
-        } label: {
-            HStack(spacing: 6) {
-                if let title {
-                    Text(title).lineLimit(1)
-                } else {
-                    Text("all_categories")
-                }
-                Text("\(count)").font(.caption).opacity(0.7)
+    private func categoryRow(title: String?, count: Int, systemImage: String) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: systemImage)
+                .foregroundStyle(.orange)
+                .frame(width: 34)
+            if let title {
+                Text(title).foregroundStyle(.primary).lineLimit(1)
+            } else {
+                Text("all_channels").foregroundStyle(.primary)
             }
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
-            .foregroundStyle(selectedCategory == title ? Color.white : Color.primary)
-            .background(selectedCategory == title ? Color.red : Color.primary.opacity(0.1),
-                        in: Capsule())
+            Spacer()
+            Text("\(count)")
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            Image(systemName: "chevron.forward")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.secondary)
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .contentShape(Rectangle())
     }
 
     private func play(_ channel: Channel) {
@@ -308,6 +288,86 @@ private struct LiveHomeView: View {
             library.markWatched(channel)
             playing = channel
         }
+    }
+}
+
+/// قنوات فئة واحدة (أو الكل) بعرض مقسّم وبحث داخلها.
+private struct ChannelCategoryView: View {
+    var title: String?
+    var titleKey: LocalizedStringKey?
+    let channels: [Channel]
+    @ObservedObject var library: LibraryViewModel
+    @State private var query = ""
+    @State private var playing: Channel?
+    @State private var pendingLocked: Channel?
+
+    var body: some View {
+        ScrollView {
+            ChannelPagedList(channels: channels.searching(query), library: library,
+                             onPlay: play)
+                .padding(.vertical, 12)
+        }
+        .navigationTitle(title.map { Text($0) } ?? Text(titleKey ?? "tab_live"))
+        .searchable(text: $query, prompt: Text("search_channels"))
+        .fullScreenCover(item: $playing) { channel in
+            PlayerScreen(channel: channel, channels: channels, library: library)
+        }
+        .sheet(item: $pendingLocked) { channel in
+            PINPromptView {
+                library.markWatched(channel)
+                playing = channel
+            }
+            .presentationDetents([.medium])
+        }
+    }
+
+    private func play(_ channel: Channel) {
+        if library.isCategoryLocked(channel.groupTitle), ParentalLock.isPINSet {
+            pendingLocked = channel
+        } else {
+            library.markWatched(channel)
+            playing = channel
+        }
+    }
+}
+
+/// قائمة قنوات تُعرض على دفعات عند التمرير بدل بناء الكل دفعة واحدة.
+private struct ChannelPagedList: View {
+    let channels: [Channel]
+    @ObservedObject var library: LibraryViewModel
+    let onPlay: (Channel) -> Void
+    @State private var displayCount = 100
+
+    var body: some View {
+        LazyVStack(spacing: 4) {
+            ForEach(Array(channels.prefix(displayCount).enumerated()),
+                    id: \.element.id) { pair in
+                Button {
+                    onPlay(pair.element)
+                } label: {
+                    ChannelRow(channel: pair.element,
+                               isFavorite: library.isFavorite(pair.element))
+                        .padding(.horizontal)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button {
+                        library.toggleFavorite(pair.element)
+                    } label: {
+                        Label("tab_favorites",
+                              systemImage: library.isFavorite(pair.element)
+                                ? "star.slash" : "star")
+                    }
+                }
+                .onAppear {
+                    if pair.offset >= displayCount - 20, displayCount < channels.count {
+                        displayCount += 100
+                    }
+                }
+            }
+        }
+        .onChange(of: channels.count) { _, _ in displayCount = 100 }
     }
 }
 
@@ -351,12 +411,10 @@ private struct ChannelRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: channel.logoURL) { image in
-                image.resizable().scaledToFit()
-            } placeholder: {
-                Image(systemName: "tv").foregroundStyle(.secondary)
-            }
-            .frame(width: 52, height: 40)
+            CachedImage(url: channel.logoURL, targetWidth: 120,
+                        contentMode: .fit, systemImage: "tv")
+                .frame(width: 52, height: 40)
+                .clipped()
             VStack(alignment: .leading, spacing: 2) {
                 Text(channel.name).foregroundStyle(.primary).lineLimit(1)
                 if let group = channel.groupTitle {
@@ -451,8 +509,6 @@ private struct ProfileView: View {
     @State private var pinIsSet = ParentalLock.isPINSet
     @State private var accountInfos: [UUID: XtreamAccountInfo] = [:]
     @State private var cacheBytes: Int64 = 0
-    @State private var moviesCount = 0
-    @State private var seriesCount = 0
     @AppStorage("appearance") private var appearance = "dark"
     @AppStorage("episodeCardLayout") private var episodeCardLayout = "vertical"
 
@@ -512,8 +568,8 @@ private struct ProfileView: View {
                 Section("stats") {
                     HStack {
                         stat(value: library.allChannels.count, key: "tab_live")
-                        stat(value: moviesCount, key: "tab_movies")
-                        stat(value: seriesCount, key: "tab_series")
+                        stat(value: library.knownMoviesCount, key: "tab_movies")
+                        stat(value: library.knownSeriesCount, key: "tab_series")
                         stat(value: library.favoriteChannels.count, key: "tab_favorites")
                     }
                     .listRowBackground(Color.clear)
@@ -614,15 +670,13 @@ private struct ProfileView: View {
                         accountInfos[source.id] = info
                     }
                 }
-                moviesCount = await library.loadMovies().count
-                seriesCount = await library.loadSeries().count
             }
         }
     }
 
-    private func stat(value: Int, key: LocalizedStringKey) -> some View {
+    private func stat(value: Int?, key: LocalizedStringKey) -> some View {
         VStack(spacing: 4) {
-            Text("\(value)")
+            Text(value.map { "\($0)" } ?? "—")
                 .font(.title3.weight(.bold).monospacedDigit())
             Text(key).font(.caption).foregroundStyle(.secondary)
         }

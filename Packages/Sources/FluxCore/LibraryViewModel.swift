@@ -9,8 +9,13 @@ public final class LibraryViewModel: ObservableObject {
     @Published public var errorMessage: String?
 
     let store: LibraryStore
-    var moviesCache: [MovieItem]?
-    var seriesCache: [SeriesItem]?
+    /// ذاكرة فئات وعناصر كل فئة (لا تُجلب المكتبة كلها إلا بطلب صريح).
+    var movieCategoriesCache: [MediaCategory]?
+    var seriesCategoriesCache: [MediaCategory]?
+    var moviesByCategoryCache: [String: [MovieItem]] = [:]
+    var seriesByCategoryCache: [String: [SeriesItem]] = [:]
+    var allMoviesCache: [MovieItem]?
+    var allSeriesCache: [SeriesItem]?
 
     public init(store: LibraryStore = LibraryStore()) {
         self.store = store
@@ -69,7 +74,7 @@ public final class LibraryViewModel: ObservableObject {
         state.favoriteChannelIDs.subtract(removedIDs)
         state.recentChannelIDs.removeAll { removedIDs.contains($0) }
         KeychainStore.deleteCredentials(for: source.id)
-        moviesCache = nil; seriesCache = nil
+        clearMediaCaches()
         persist()
     }
 
@@ -150,7 +155,7 @@ public final class LibraryViewModel: ObservableObject {
     private func insert(source: PlaylistSource, channels: [Channel]) {
         state.sources.append(source)
         state.channelsBySource[source.id.uuidString] = prefixed(channels, source: source)
-        moviesCache = nil; seriesCache = nil
+        clearMediaCaches()
         persist()
     }
 
